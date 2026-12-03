@@ -4,7 +4,7 @@ import { S, D, ui, hasSample, agencyName } from './state';
 import { $, $$, esc } from './util';
 import { icon } from './icons';
 import { initials } from './bits';
-import { isDemo } from './demo';
+import { isDemo, DEMO_ONLY } from './demo';
 import { allowedRoutes, ROUTE_LABELS, NAV_GROUPS, groupOf, route, backBtn } from './nav';
 
 const LS_RAIL = 'gema-fleet-sidebar', LS_WALL = 'gema-fleet-wall';
@@ -54,7 +54,7 @@ export function drawUserbar() {
       <span class="av" aria-hidden="true">${esc(initials(u.name))}</span><span class="un"><b>${esc(u.name)}</b><small>${esc(ROLES[u.role] || u.role)}</small></span><span class="chev">${icon('down')}</span></button>
     <div class="menupop up" id="userPop" role="menu" hidden>
       ${isDemo() ? '' : `<button type="button" role="menuitem" data-act="change-password" id="chgPw">${icon('key')}Change password</button>`}
-      <button type="button" role="menuitem" data-act="logout" id="logoutBtn">${icon('logout')}${isDemo() ? 'Exit demo' : 'Log out'}</button></div></div>`;
+      <button type="button" role="menuitem" data-act="logout" id="logoutBtn">${icon('logout')}${isDemo() ? (DEMO_ONLY ? 'Restart demo' : 'Exit demo') : 'Log out'}</button></div></div>`;
 }
 /** The sidebar title is the agency's own name (the one on screen, which for a site administrator may not be their own). */
 export function drawBrand() {

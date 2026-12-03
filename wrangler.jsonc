@@ -23,7 +23,7 @@
     { "binding": "FILES", "bucket_name": "gema-fleet-files" }
   ],
   "triggers": {
-    // Backup steps run every 2 minutes during the 07:00 UTC hour (03:00 in Guyana).
+    // Backup steps run every 2 minutes during the 07:00 UTC hour (03:00 in Guyana). Change the hour to suit your time zone.
     // Each run does a small piece of work, so it fits the free plan's 10 ms CPU limit.
     "crons": ["*/2 7 * * *"]
   },
