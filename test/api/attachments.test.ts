@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { api, as, seedDemo, syncAll, row, byId, E, setUploads, rows, superCookie, SUPER_EMAIL } from './helpers';
+import { api, as, seedDemo, syncAll, row, byId, E, setUploads, rows, siteAdminCookie, SITE_ADMIN_EMAIL, otherAgencyAdminCookie } from './helpers';
 
 const pdf = () => new TextEncoder().encode('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 const png = () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137]);
@@ -156,7 +156,7 @@ describe('delete', () => {
   });
 });
 
-describe('uploads switch (Features, super user only)', () => {
+describe('uploads switch (Features, site administrator only)', () => {
   const reset = async () => { await E.DB.prepare('DELETE FROM settings').run(); await E.DB.prepare('DELETE FROM attachments').run(); };
   const putSettings = (cookie: string, extra: object = {}) => api('PUT', '/api/settings', { cookie, body: { approvalThresholdGYD: 150000, dueSoonHours: 25, dueSoonDays: 14, comebackDays: 30, ...extra } });
   const r2Count = async () => (await E.FILES.list()).objects.length;
@@ -186,33 +186,50 @@ describe('uploads switch (Features, super user only)', () => {
     expect((await api('POST', '/api/attachments', { cookie: crew, body: { nope: 1 } })).json.error).toBe('uploads_disabled');
     expect(await r2Count()).toBe(0);
   });
-  it('the super user can turn it on and off; the change is audited and uploads follow it', async () => {
-    const su = await superCookie();
+  it('UPLOADS_ALLOWED other than "true" locks uploads off: the switch cannot be turned on, and a switch already on is ignored', async () => {
+    const was = (E as any).UPLOADS_ALLOWED;
+    const su = await siteAdminCookie();
+    try {
+      (E as any).UPLOADS_ALLOWED = 'false';
+      expect((await up(crew, form(pdf(), 'a.pdf', 'application/pdf'))).status).toBe(403); // beforeEach turned the switch on
+      const r = await api('PUT', '/api/features', { cookie: su, body: { uploads: true } });
+      expect(r.status).toBe(400);
+      expect(r.json.code).toBe('uploads_locked');
+      expect((await api('PUT', '/api/features', { cookie: su, body: { uploads: false } })).status).toBe(200); // turning off is fine
+      expect((await api('GET', '/api/auth/session', { cookie: su })).json.uploadsAllowed).toBe(false);
+      expect(await r2Count()).toBe(0);
+    } finally {
+      (E as any).UPLOADS_ALLOWED = was;
+    }
+    expect((await api('GET', '/api/auth/session', { cookie: su })).json.uploadsAllowed).toBe(true);
+  });
+  it('a site administrator can turn it on and off; the change is audited and uploads follow it', async () => {
+    const su = await siteAdminCookie();
     expect((await up(crew, form(pdf(), 'a.pdf', 'application/pdf'))).status).toBe(200); // beforeEach turned it on
     expect((await api('PUT', '/api/features', { cookie: su, body: { uploads: false } })).status).toBe(200);
     expect((await up(crew, form(pdf(), 'b.pdf', 'application/pdf'))).status).toBe(403);
     expect((await syncAll(fm)).data.settings[0].features.uploads).toBe(false);
     const log = await rows("SELECT user_email, before_json, after_json FROM audit_log WHERE action = 'features.update' ORDER BY id");
     const last = log[log.length - 1];
-    expect(last.user_email).toBe(SUPER_EMAIL);
+    expect(last.user_email).toBe(SITE_ADMIN_EMAIL);
     expect(JSON.parse(last.before_json).uploads).toBe(true);
     expect(JSON.parse(last.after_json).uploads).toBe(false);
   });
-  it('even the super user cannot upload while the switch is off', async () => {
+  it('even a site administrator cannot upload while the switch is off', async () => {
     await setUploads(null, false);
-    const su = await superCookie();
+    const su = await siteAdminCookie();
     expect((await up(su, form(pdf(), 'a.pdf', 'application/pdf'))).status).toBe(403);
     expect((await up(su, form(pdf(), 'a.pdf', 'application/pdf'))).json.error).toBe('uploads_disabled');
   });
-  it('only the super user can change features: fleet managers, system admins and everyone else get 403', async () => {
+  it('only system administrators of the home agency can change features: another agency\'s system admin and everyone else get 403', async () => {
     await setUploads(null, false);
-    const admin = (await as('system_admin')).cookie;
+    const admin = await otherAgencyAdminCookie();
     for (const c of [fm, admin, crew, sup, viewer, dispatcher, (await as('mechanic', { mechanicId: 'm-1' })).cookie]) {
       expect((await api('PUT', '/api/features', { cookie: c, body: { uploads: true } })).status).toBe(403);
     }
     expect((await up(crew, form(pdf(), 'a.pdf', 'application/pdf'))).status).toBe(403);
     expect((await api('PUT', '/api/features', { cookie: '', body: { uploads: true } })).status).toBe(401);
-    expect((await api('PUT', '/api/features', { cookie: await superCookie(), body: { uploads: 'yes' } })).status).toBe(400);
+    expect((await api('PUT', '/api/features', { cookie: await siteAdminCookie(), body: { uploads: 'yes' } })).status).toBe(400);
   });
   it('the ordinary settings save cannot change features, even with a crafted request', async () => {
     await setUploads(null, false);

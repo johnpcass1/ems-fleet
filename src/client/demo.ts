@@ -1,5 +1,5 @@
 /**
- * Demo mode: "Try the demo" on the login page opens the app on the GEMA sample fleet without an account.
+ * Demo mode: "Try the demo" on the login page opens the app on a made-up sample fleet without an account.
  *
  * The real API (src/worker) runs inside this browser tab on an in-memory database (src/demo/server.ts), and every request goes there instead of to the
  * real server (setTransport). So the demo never touches real data, nothing is saved, and reloading the page (or Exit demo) throws it all away.
@@ -76,11 +76,11 @@ export function drawDemoBar() {
 
 /** The note at the top of every page while the demo is open. */
 export const demoBannerHtml = () =>
-  server ? '<div class="banner info" id="demoBanner" role="status"><span><b>Demo</b> with sample GEMA data. Change anything you like: nothing is saved, and reloading starts again. Switch the type of user at the top right.</span><button class="btn sm" type="button" data-act="demo-exit" id="demoExitBanner">Exit demo</button></div>' : '';
+  server ? '<div class="banner info" id="demoBanner" role="status"><span><b>Demo</b> with made-up sample data. Change anything you like: nothing is saved, and reloading starts again. Switch the type of user at the top right.</span><button class="btn sm" type="button" data-act="demo-exit" id="demoExitBanner">Exit demo</button></div>' : '';
 
 /** "Try the demo" under the login form. The login page is shared by every agency, so it never names one (the e2e run checks this). */
 export const demoLoginHtml = () =>
-  `<div class="panel demoinvite"><div class="pb"><h2>Just looking?</h2><p class="muted small">Try the app with a sample ambulance fleet. You can switch between every type of user, and nothing you change is saved.</p>
+  `<div class="panel demoinvite"><div class="pb"><h2>Just looking?</h2><p class="muted small">Try the app with a made-up New York City fleet of ambulances and other emergency vehicles. You can switch between every type of user, and nothing you change is saved.</p>
     <div id="demo-err" class="warnbox bad" role="alert" hidden></div>
     <button class="btn block" type="button" data-act="demo-start" id="demoStart">Try the demo</button></div></div>`;
 

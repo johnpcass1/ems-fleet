@@ -1,5 +1,5 @@
 /**
- * Activity history (super user and system administrators): who changed what, and when.
+ * Activity history (system administrators): who changed what, and when.
  * Reads GET /api/admin/activity (newest first, 50 at a time) and turns each row into a plain-English sentence with src/shared/activity.ts.
  */
 import { ROLES } from '../shared/constants';
@@ -15,7 +15,7 @@ import { go, canSeeActivity } from './nav';
 
 interface Row {
   id: number; at: string; action: string; category: string; entityType: string; entityId: string | null; before: any; after: any; email: string | null;
-  actor: { id: string; name: string | null; email: string | null; role: string | null; active: boolean; isSuper: boolean } | null;
+  actor: { id: string; name: string | null; email: string | null; role: string | null; active: boolean; isSiteAdmin: boolean } | null;
   _d?: FieldChange[];
 }
 const BLANK = { q: '', userId: '', type: '', from: '', to: '', entityType: '', entityId: '' };
@@ -73,7 +73,7 @@ const changes = (r: Row) => (r._d ??= diffFields(r.entityType, r.before, r.after
 const who = (r: Row) => {
   const a = r.actor;
   if (!a) return { name: r.action === 'auth.login_failed' ? 'Not signed in' : r.email || 'System', sub: '' };
-  const role = a.isSuper ? 'Super user' : a.role ? ROLES[a.role as keyof typeof ROLES] || a.role : '';
+  const role = a.role ? ROLES[a.role as keyof typeof ROLES] || a.role : '';
   return { name: a.name || a.id, sub: [role, a.active ? '' : 'deactivated'].filter(Boolean).join(' · ') };
 };
 const valHtml = (text: string, key: string) => {
@@ -140,7 +140,7 @@ VIEWS.activity = function () {
     ${groups.map(([d, rs]) => `<section class="actgrp" aria-label="${esc(dayLabel(d, today))}"><h3 class="actday">${esc(dayLabel(d, today))}</h3><ul class="actlist">${rs.map(rowHtml).join('')}</ul></section>`).join('')}
     ${st.err ? `<div class="warnbox bad" role="alert" style="margin:12px">${esc(st.err)}</div>` : ''}
     ${st.hasMore ? `<div class="actmore-row"><button type="button" class="btn" data-act="activity-more" id="actMoreBtn"${st.loadingMore || st.loading ? ' disabled' : ''}>${st.loadingMore ? 'Loading...' : 'Load more'}</button></div>` : '<div class="pn small muted actend">That is everything for these filters.</div>'}</div>`;
-  return `${pageHead('Activity history', { sub: 'Who changed what, and when. Only the super user and system administrators can see this page.' })}${toolbar()}${body}`;
+  return `${pageHead('Activity history', { sub: 'Who changed what, and when. Only system administrators can see this page.' })}${toolbar()}${body}`;
 };
 
 /* ---------- actions ---------- */

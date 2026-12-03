@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { api, as, makeUser, makeAgency, superCookie, seedDemo, syncAll, loginAs, cookieOf, row, rows, E, PASSWORD, SUPER_EMAIL } from './helpers';
+import { api, as, makeUser, makeAgency, siteAdminCookie, seedDemo, syncAll, loginAs, cookieOf, row, rows, E, PASSWORD, SITE_ADMIN_EMAIL } from './helpers';
 
 /**
  * Two agencies share one database: GEMA (the demo fleet) and BB (built through the API in beforeEach). Everything here checks that the server keeps
@@ -13,7 +13,7 @@ const upForm = (entityId: string, name: string) => {
   return f;
 };
 
-let sup: string;       // the super user (home agency GEMA)
+let sup: string;       // a site administrator (home agency GEMA)
 let gAdmin: string;    // GEMA system administrator
 let bAdmin: string;    // B system administrator
 let b: { agency: string; email: string; password: string; id: string };
@@ -30,7 +30,7 @@ const must = (r: { status: number; json: any }, what: string) => { expect(r.stat
 beforeEach(async () => {
   await seedDemo();
   gAdmin = (await as('system_admin', { email: 'g-admin@gema.test' })).cookie;
-  sup = await superCookie();
+  sup = await siteAdminCookie();
   b = await makeAgency('BB', 'Bravo Ambulance', 'admin@b.test');
   bAdmin = await loginAs(b);
   // Build B's records through the API (the way a real administrator would).
@@ -42,7 +42,7 @@ beforeEach(async () => {
   B.wo = must(await post(bAdmin, '/api/work-orders', { vehicleId: B.vehicle, type: 'corrective', issueIds: [B.issue] }), 'wo').id;
   B.line = must(await post(bAdmin, `/api/work-orders/${B.wo}/lines`, { kind: 'labor', description: 'ZZB labour', qty: 1, unitCost: 5 }), 'line').lineId;
   B.user = must(await post(bAdmin, '/api/users', { name: 'B Crew', email: 'crew@b.test', role: 'crew', baseIds: [], password: 'b-crew-password-1' }), 'user').id;
-  // Uploads are off by default and only the super user can switch them on: do it in both agencies, through the Open screen for B.
+  // Uploads are off by default and only a site administrator can switch them on: do it in both agencies, through the Open screen for B.
   must(await api('PUT', '/api/features', { cookie: sup, body: { uploads: true } }), 'features G');
   must(await post(sup, '/api/agencies/BB/open'), 'open B');
   must(await api('PUT', '/api/features', { cookie: sup, body: { uploads: true } }), 'features B');
@@ -77,7 +77,7 @@ describe('creating an agency', () => {
     expect((await post(sup, '/api/agencies', { code: 'WEAK', name: 'Weak', admin: { name: 'A', email: 'a@weak.test', password: 'short' } })).status).toBe(400);
     expect(await row("SELECT 1 AS x FROM agencies WHERE id = 'WEAK'")).toBeNull();
     const a = await row("SELECT user_email, agency_id FROM audit_log WHERE action = 'agency.create' AND entity_id = 'LOWER-1'");
-    expect(a).toMatchObject({ user_email: SUPER_EMAIL, agency_id: 'LOWER-1' });
+    expect(a).toMatchObject({ user_email: SITE_ADMIN_EMAIL, agency_id: 'LOWER-1' });
   });
   it('lists agencies with users, vehicles and created date', async () => {
     const r = await api('GET', '/api/agencies', { cookie: sup });
@@ -332,39 +332,23 @@ describe('the same email in two agencies', () => {
   });
 });
 
-describe('the site owner\'s email', () => {
-  it('in another agency is not a super user, and nobody there can create or change an account to use it', async () => {
-    // a stray account with the owner's email in B (made directly, as if it predated the rule)
-    await makeUser('system_admin', { agency: 'BB', email: SUPER_EMAIL, name: 'Stray' });
-    const ck = await loginAs({ agency: 'BB', email: SUPER_EMAIL, password: PASSWORD });
-    const me = await api('GET', '/api/auth/session', { cookie: ck });
-    expect(me.json.user.isSuperuser).toBe(false);
+describe('site administrators', () => {
+  it('are the system administrators of the home agency; another agency\'s system administrator is not one', async () => {
+    const me = await api('GET', '/api/auth/session', { cookie: bAdmin });
+    expect(me.json.user.isSiteAdmin).toBe(false);
+    expect(me.json.user.perms).toMatchObject({ users: true, setup: true, backups: false });
+    expect((await api('GET', '/api/agencies', { cookie: bAdmin })).status).toBe(403);
+    expect((await api('PUT', '/api/features', { cookie: bAdmin, body: { uploads: true } })).status).toBe(403);
+    expect((await api('GET', '/api/admin/backups', { cookie: bAdmin })).status).toBe(403);
+    expect((await api('GET', '/api/auth/session', { cookie: sup })).json.user.isSiteAdmin).toBe(true);
+    expect((await api('GET', '/api/auth/session', { cookie: gAdmin })).json.user.isSiteAdmin).toBe(true);
+    // the same email as a site administrator, in another agency, is an ordinary account there
+    await makeUser('system_admin', { agency: 'BB', email: SITE_ADMIN_EMAIL, name: 'Same email' });
+    const ck = await loginAs({ agency: 'BB', email: SITE_ADMIN_EMAIL, password: PASSWORD });
+    expect((await api('GET', '/api/auth/session', { cookie: ck })).json.user.isSiteAdmin).toBe(false);
     expect((await api('GET', '/api/agencies', { cookie: ck })).status).toBe(403);
-    expect((await api('PUT', '/api/features', { cookie: ck, body: { uploads: true } })).status).toBe(403);
-    expect((await api('GET', '/api/admin/backups', { cookie: ck })).status).toBe(403);
-    // the real one still is
-    expect((await api('GET', '/api/auth/session', { cookie: sup })).json.user.isSuperuser).toBe(true);
-    // B's admin cannot create it, invite it or rename another account to it
-    const make = await post(bAdmin, '/api/users', { name: 'Owner', email: SUPER_EMAIL.toUpperCase(), role: 'crew', baseIds: [], password: 'long-enough-pass-1' });
-    expect(make.status).toBe(400);
-    expect(make.json.code).toBe('reserved_email');
-    expect((await post(bAdmin, '/api/users', { name: 'Owner', email: SUPER_EMAIL, role: 'crew', baseIds: [], invite: true })).status).toBe(400);
-    // (an account's email cannot be edited at all; the check in checkTarget also covers a stray owner-email account in this agency)
-    const stray = (await row('SELECT id FROM users WHERE agency_id = ? AND email = ?', 'BB', SUPER_EMAIL)).id;
-    const edit = await api('PUT', '/api/users/' + stray, { cookie: bAdmin, body: { name: 'Edited', role: 'crew', baseIds: [] } });
-    expect(edit.status).toBe(400);
-    expect((await post(bAdmin, `/api/users/${stray}/password`, { password: 'hijacked-pass-99' })).status).toBe(400);
-    expect((await row('SELECT name FROM users WHERE id = ?', stray)).name).toBe('Stray');
-    expect((await row('SELECT email FROM users WHERE id = ?', B.user)).email).toBe('crew@b.test');
-    // creating an agency whose first administrator uses the owner's email is refused too
-    const ag = await post(sup, '/api/agencies', { code: 'OWN', name: 'Own', admin: { name: 'O', email: SUPER_EMAIL, password: PASSWORD } });
-    expect(ag.status).toBe(400);
-    expect(await row("SELECT 1 AS x FROM agencies WHERE id = 'OWN'")).toBeNull();
-    // while the super user's session is inside B, the rule still holds
-    must(await post(sup, '/api/agencies/BB/open'), 'open');
-    expect((await post(sup, '/api/users', { name: 'Owner', email: SUPER_EMAIL, role: 'crew', baseIds: [], password: 'long-enough-pass-1' })).status).toBe(400);
   });
-  it('SUPERUSER_AGENCY decides which agency is home (the email in the home agency is the only super account)', async () => {
+  it('HOME_AGENCY decides which agency is home', async () => {
     expect((await api('GET', '/api/agencies', { cookie: sup })).json.homeAgency).toBe('GEMA');
   });
 });
@@ -390,7 +374,7 @@ describe('signing in with an Agency ID', () => {
   });
   it('the code is trimmed and not case sensitive; a missing code is refused', async () => {
     expect((await login('  bb  ', 'admin@b.test', PASSWORD)).status).toBe(200);
-    expect((await login('gema', SUPER_EMAIL, PASSWORD)).status).toBe(200);
+    expect((await login('gema', SITE_ADMIN_EMAIL, PASSWORD)).status).toBe(200);
     expect((await api('POST', '/api/auth/login', { body: { email: 'admin@b.test', password: PASSWORD } })).status).toBeGreaterThanOrEqual(400);
   });
   it('a failed sign-in is recorded in the agency it was tried in, and not for an unknown agency', async () => {
@@ -424,7 +408,7 @@ describe('deactivating and reactivating an agency', () => {
     expect((await api('POST', '/api/auth/login', { body: { agencyId: 'BB', email: b.email, password: PASSWORD } })).status).toBe(200);
     expect((await syncAll(await loginAs(b))).data.vehicles).toHaveLength(1);
   });
-  it('a super user who is viewing the agency is sent back to their own', async () => {
+  it('a site administrator who is viewing the agency is sent back to their own', async () => {
     must(await post(sup, '/api/agencies/BB/open'), 'open');
     expect((await syncAll(sup)).agencyId).toBe('BB');
     must(await post(sup, '/api/agencies/BB/deactivate'), 'deactivate');
@@ -434,8 +418,8 @@ describe('deactivating and reactivating an agency', () => {
   });
 });
 
-describe('the super user opening another agency', () => {
-  it('switches the session into B and back; changes made there are audited with the super user\'s email', async () => {
+describe('a site administrator opening another agency', () => {
+  it('switches the session into B and back; changes made there are audited with a site administrator\'s email', async () => {
     const g = await syncAll(sup);
     expect(g.agencyId).toBe('GEMA');
     expect(g.me.agency.id).toBe('GEMA');
@@ -443,16 +427,16 @@ describe('the super user opening another agency', () => {
     expect(o.json.agency).toEqual({ id: 'BB', name: 'Bravo Ambulance' });
     const inB = await syncAll(sup);
     expect(inB.agencyId).toBe('BB');
-    expect(inB.me).toMatchObject({ isSuperuser: true, agency: { id: 'BB', name: 'Bravo Ambulance' }, homeAgency: { id: 'GEMA' } });
+    expect(inB.me).toMatchObject({ isSiteAdmin: true, agency: { id: 'BB', name: 'Bravo Ambulance' }, homeAgency: { id: 'GEMA' } });
     expect(syncIds(inB)).toContain('vehicles:' + B.vehicle);
     expect(syncIds(inB)).not.toContain('vehicles:v-02');
     expect(syncIds(inB).filter((x) => x.startsWith('people:'))).toContain('people:' + B.user);
     expect((await api('GET', '/api/users', { cookie: sup })).json.users.map((x: any) => x.email)).toContain('crew@b.test');
-    // an edit made while inside B lands in B and is attributed to the super user
+    // an edit made while inside B lands in B and is attributed to a site administrator
     must(await api('PUT', '/api/bases/' + B.base, { cookie: sup, body: { name: 'B Depot 2' } }), 'edit');
     expect((await row('SELECT name FROM bases WHERE id = ?', B.base)).name).toBe('B Depot 2');
-    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'base.update' AND agency_id = 'BB' AND user_email = ?", SUPER_EMAIL)).toBeTruthy();
-    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'agency.open' AND agency_id = 'BB' AND user_email = ?", SUPER_EMAIL)).toBeTruthy();
+    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'base.update' AND agency_id = 'BB' AND user_email = ?", SITE_ADMIN_EMAIL)).toBeTruthy();
+    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'agency.open' AND agency_id = 'BB' AND user_email = ?", SITE_ADMIN_EMAIL)).toBeTruthy();
     // GEMA's ids do not work while inside B
     expect((await post(sup, '/api/vehicles/v-02/status', { to: 'oos_repair', reason: 'x' })).status).toBe(404);
     // the B administrator saw none of this as a switch of their own session
@@ -464,10 +448,10 @@ describe('the super user opening another agency', () => {
     expect(home.agencyId).toBe('GEMA');
     expect(syncIds(home)).toContain('vehicles:v-02');
     expect(syncIds(home)).not.toContain('vehicles:' + B.vehicle);
-    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'agency.close' AND user_email = ?", SUPER_EMAIL)).toBeTruthy();
+    expect(await row("SELECT 1 AS x FROM audit_log WHERE action = 'agency.close' AND user_email = ?", SITE_ADMIN_EMAIL)).toBeTruthy();
     // a second login starts at home again (the switch belongs to one session)
     must(await post(sup, '/api/agencies/BB/open'), 'open again');
-    const fresh = await loginAs({ agency: 'GEMA', email: SUPER_EMAIL, password: PASSWORD });
+    const fresh = await loginAs({ agency: 'GEMA', email: SITE_ADMIN_EMAIL, password: PASSWORD });
     expect((await syncAll(fresh)).agencyId).toBe('GEMA');
   });
   it('the activity history inside B shows only B', async () => {
@@ -476,21 +460,22 @@ describe('the super user opening another agency', () => {
     expect(r.some((x: any) => x.entityId === B.vehicle)).toBe(true);
     expect(r.some((x: any) => x.entityId === 'v-02')).toBe(false);
   });
-  it('a plain user cannot open an agency or switch the session', async () => {
+  it('nobody but a site administrator can open an agency or switch the session', async () => {
+    const gFm = (await as('fleet_manager', { email: 'gfm@gema.test' })).cookie;
     expect((await post(bAdmin, '/api/agencies/GEMA/open')).status).toBe(403);
-    expect((await post(gAdmin, '/api/agencies/BB/open')).status).toBe(403);
+    expect((await post(gFm, '/api/agencies/BB/open')).status).toBe(403);
     expect((await syncAll(bAdmin)).agencyId).toBe('BB');
-    expect((await syncAll(gAdmin)).agencyId).toBe('GEMA');
+    expect((await syncAll(gFm)).agencyId).toBe('GEMA');
     // a hand-made acting_agency_id on a non-super session is ignored
     await E.DB.prepare("UPDATE sessions SET acting_agency_id = 'GEMA' WHERE agency_id = 'BB'").run();
     expect((await syncAll(bAdmin)).agencyId).toBe('BB');
   });
 });
 
-describe('only the super user may manage agencies', () => {
+describe('only site administrators may manage agencies', () => {
   it('everybody else gets 403, logged-out gets 401', async () => {
-    const roles = ['system_admin', 'fleet_manager', 'viewer'];
-    const cookies = [gAdmin, bAdmin, ...(await Promise.all(roles.map((r) => as(r)))).map((x) => x.cookie)];
+    const roles = ['fleet_manager', 'viewer'];
+    const cookies = [bAdmin, ...(await Promise.all(roles.map((r) => as(r)))).map((x) => x.cookie)];
     const calls: [string, string, any?][] = [
       ['GET', '/api/agencies'], ['POST', '/api/agencies', { code: 'ZED', name: 'Z', admin: { name: 'A', email: 'a@z.test', password: PASSWORD } }],
       ['PATCH', '/api/agencies/BB', { name: 'Hacked' }], ['POST', '/api/agencies/BB/open'], ['POST', '/api/agencies/back'],

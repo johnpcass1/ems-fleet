@@ -13,10 +13,10 @@ import * as rules from './rules';
 import * as users from './users';
 import * as roles from './roles';
 import * as agencies from './agencies';
-import * as bc from './buscheck';
 import { CODE_RE, getAgency, normCode } from './agencies';
 import { forgotPassword, publicMe, setPasswordFromLink, tokenInfo } from './accounts';
 import { emailEnabled, lastSinkMail, sinkActive } from './mail';
+import { uploadsAllowed } from './env';
 import { deleteAttachment, downloadAttachment, uploadAttachment } from './files';
 import { backupStep, listBackups } from './backup';
 import { notifyIssueReported } from './notify';
@@ -110,7 +110,7 @@ app.post('/api/auth/login', async (c) => {
   await c.env.DB.batch(stmts);
   await createSession(c, u.id, u.agency_id);
   const me = { ...actorFrom(c.env, u, await loadRolePerms(c.env.DB, u.agency_id)), mustChangePassword: u.must_change_password, agencyName: agency!.name, homeAgencyName: agency!.name };
-  return c.json({ user: publicMe(me), emailEnabled: emailEnabled(c.env) });
+  return c.json({ user: publicMe(me), emailEnabled: emailEnabled(c.env), uploadsAllowed: uploadsAllowed(c.env) });
 });
 
 /* ---------- email links: choose a password, forgot password (no login needed) ---------- */
@@ -132,7 +132,7 @@ app.get('/api/auth/session', async (c) => {
   } catch (e) {
     if (!(e instanceof HttpError && e.status === 401)) throw e;
   }
-  return c.json({ user: user ? publicMe(user) : null, emailEnabled: emailEnabled(c.env) });
+  return c.json({ user: user ? publicMe(user) : null, emailEnabled: emailEnabled(c.env), uploadsAllowed: uploadsAllowed(c.env) });
 });
 
 const authed = new Hono<AppEnv>();
@@ -159,7 +159,7 @@ authed.post('/auth/change-password', async (c) => {
   const problem = passwordProblem(i.newPassword, u.email);
   if (problem) throw bad(problem);
   if (i.newPassword === i.currentPassword) throw bad('Choose a password you have not used just now.');
-  // Your own account lives in your own agency (homeAgencyId), even while the super user is viewing another agency.
+  // Your own account lives in your own agency (homeAgencyId), even while a site administrator is viewing another agency.
   const tx = new Tx(c.env.DB, u, u.homeAgencyId);
   tx.run(`UPDATE users SET password_hash = ?, must_change_password = 0, seq = ${SEQ}, updated_at = ? WHERE id = ? AND agency_id = ?`, await hashPassword(i.newPassword, iterationsFor(c.env)), tx.at, u.id, tx.agency);
   tx.run('DELETE FROM sessions WHERE user_id = ? AND agency_id = ? AND id <> ?', u.id, tx.agency, u.sessionId); // sign out other devices
@@ -178,7 +178,7 @@ api.get('/sync', async (c) => {
   const u = c.var.user;
   return c.json({
     ...(await syncSince(c.env.DB, u, Number(c.req.query('since') || 0), c.req.query('agency'))), agencyId: u.agencyId,
-    me: { role: u.role, baseIds: u.baseIds, mechanicId: u.mechanicId, isSuperuser: !!u.isSuper, perms: u.perms ?? {}, agency: { id: u.agencyId, name: u.agencyName }, homeAgency: { id: u.homeAgencyId, name: u.homeAgencyName } },
+    me: { role: u.role, baseIds: u.baseIds, mechanicId: u.mechanicId, isSiteAdmin: !!u.isSiteAdmin, perms: u.perms ?? {}, agency: { id: u.agencyId, name: u.agencyName }, homeAgency: { id: u.homeAgencyId, name: u.homeAgencyName } },
   });
 });
 
@@ -220,21 +220,6 @@ api.put('/roles/permissions', async (c) => c.json(await roles.saveAllRolePermiss
 api.put('/roles/:role/permissions', async (c) => c.json(await roles.saveRolePermissions(c.env, c.var.user, c.req.param('role'), await body(c))));
 api.post('/roles/:role/reset', async (c) => c.json(await roles.resetRolePermissions(c.env, c.var.user, c.req.param('role'))));
 // bus checks. Static paths before the :id ones.
-api.post('/bus-check-lists', async (c) => c.json(await bc.createList(c.env, c.var.user, await body(c))));
-api.post('/bus-check-lists/standard', async (c) => c.json(await bc.createStandardList(c.env, c.var.user)));
-api.put('/bus-check-lists/:id', async (c) => c.json(await bc.updateList(c.env, c.var.user, c.req.param('id'), await body(c))));
-api.post('/bus-check-lists/:id/duplicate', async (c) => c.json(await bc.duplicateList(c.env, c.var.user, c.req.param('id'))));
-api.post('/bus-checks', async (c) => c.json(await bc.submitCheck(c.env, c.var.user, await body(c))));
-api.get('/bus-checks/today', async (c) => c.json(await bc.todayReport(c.env, c.var.user, new URL(c.req.url).searchParams)));
-api.get('/bus-checks/equipment/export', async (c) => bc.equipmentCsv(c.env, c.var.user, new URL(c.req.url).searchParams));
-api.get('/bus-checks/equipment/known', async (c) => c.json(await bc.knownShortages(c.env, c.var.user, new URL(c.req.url).searchParams)));
-api.post('/bus-checks/equipment/restock', async (c) => c.json(await bc.restockShortages(c.env, c.var.user, await body(c))));
-api.get('/bus-checks/equipment', async (c) => c.json(await bc.equipmentList(c.env, c.var.user, new URL(c.req.url).searchParams)));
-api.get('/bus-checks/shortages/export', async (c) => bc.shortagesCsv(c.env, c.var.user, new URL(c.req.url).searchParams));
-api.get('/bus-checks/shortages', async (c) => c.json(await bc.shortagesReport(c.env, c.var.user, new URL(c.req.url).searchParams)));
-api.get('/bus-checks/export', async (c) => bc.checksCsv(c.env, c.var.user, new URL(c.req.url).searchParams));
-api.get('/bus-checks/:id', async (c) => c.json(await bc.getCheck(c.env, c.var.user, c.req.param('id'))));
-api.get('/bus-checks', async (c) => c.json(await bc.listChecks(c.env, c.var.user, new URL(c.req.url).searchParams)));
 api.put('/settings', async (c) => c.json(await rules.saveSettings(c.env, c.var.user, await body(c))));
 api.post('/admin/sample/remove', async (c) => c.json(await rules.removeSample(c.env, c.var.user)));
 
@@ -254,7 +239,7 @@ api.post('/users/:id/reset-link', async (c) => c.json(await users.sendResetLink(
 api.post('/users/:id/deactivate', async (c) => c.json(await users.setActive(c.env, c.var.user, c.req.param('id'), false)));
 api.post('/users/:id/reactivate', async (c) => c.json(await users.setActive(c.env, c.var.user, c.req.param('id'), true)));
 
-/* agencies (super user only: every handler checks it and answers 403 to everyone else) */
+/* agencies (site administrators only: every handler checks it and answers 403 to everyone else) */
 api.get('/agencies', async (c) => c.json(await agencies.listAgencies(c.env, c.var.user)));
 api.post('/agencies', async (c) => c.json(await agencies.createAgency(c.env, c.var.user, await body(c))));
 api.post('/agencies/back', async (c) => c.json(await agencies.backToHome(c)));
@@ -263,15 +248,15 @@ api.post('/agencies/:id/open', async (c) => c.json(await agencies.openAgency(c, 
 api.post('/agencies/:id/deactivate', async (c) => c.json(await agencies.setAgencyActive(c.env, c.var.user, c.req.param('id'), false)));
 api.post('/agencies/:id/reactivate', async (c) => c.json(await agencies.setAgencyActive(c.env, c.var.user, c.req.param('id'), true)));
 
-/* backups (super user only; they cover the whole database, all agencies) */
-const needBackups = (c: any) => { if (!c.var.user.isSuper) throw forbidden('Only the super user can use backups.'); };
+/* backups (site administrators only; they cover the whole database, all agencies) */
+const needBackups = (c: any) => { if (!c.var.user.isSiteAdmin) throw forbidden('Only a system administrator of the home agency can use backups.'); };
 api.get('/admin/backups', async (c) => { needBackups(c); return c.json({ backups: await listBackups(c.env) }); });
 api.post('/admin/backups/step', async (c) => {
   needBackups(c);
   const b = await body(c);
   const r = await backupStep(c.env, { force: !!b.force });
   if (r.status === 'done') {
-    const tx = new Tx(c.env.DB, c.var.user); // recorded in the agency the super user is working in; the backup itself covers every agency
+    const tx = new Tx(c.env.DB, c.var.user); // recorded in the agency the site administrator is working in; the backup itself covers every agency
     tx.audit('backup.run', 'backup', r.date, null, { key: r.key });
     await tx.commit();
   }
@@ -285,8 +270,8 @@ api.get('/admin/backups/:date', async (c) => {
   if (!o) throw new HttpError(404, 'No backup for that date.', 'not_found');
   return new Response(o.body, { headers: { 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="gema-fleet-${date}.json.gz"`, 'Content-Length': String(o.size), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 });
-/* activity history (super user and system administrators; everyone else 403) */
-const needActivity = (c: any) => { if (!c.var.user.isSuper && c.var.user.role !== 'system_admin') throw forbidden(); };
+/* activity history (system administrators; everyone else 403) */
+const needActivity = (c: any) => { if (!c.var.user.isSiteAdmin && c.var.user.role !== 'system_admin') throw forbidden(); };
 const activityList = async (c: any) => { needActivity(c); return c.json(await listActivity(c.env, c.var.user.agencyId, new URL(c.req.url).searchParams)); };
 api.get('/admin/activity', activityList);
 api.get('/admin/audit', activityList); // the original path, same answer

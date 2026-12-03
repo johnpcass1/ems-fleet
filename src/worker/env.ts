@@ -9,15 +9,17 @@ export interface Env {
   /** PBKDF2 iterations for new password hashes. Calibrated for the Workers Free 10 ms CPU limit. See docs/SECURITY.md. */
   PBKDF2_ITERATIONS?: string;
   /**
-   * Super user email address(es), comma separated, compared ignoring case and spaces. Set ONLY in wrangler.jsonc, so it changes only
-   * with a code update. A super user has every permission and cannot be edited by anyone else. Empty or unset: nobody is a super user.
+   * The home agency (default 'GEMA'). Its system administrators also run the whole site: they add and manage agencies, use backups
+   * (which cover every agency) and switch site-wide features. Set in wrangler.jsonc, so it changes only with a code update.
    */
-  SUPERUSER_EMAILS?: string;
-  /**
-   * The home agency: the agency code the super user's account must belong to. Default 'GEMA'. An account with a super user's email in
-   * any OTHER agency is an ordinary account. Set in wrangler.jsonc (top level and env.staging), so it also changes only with a code update.
-   */
+  HOME_AGENCY?: string;
+  /** Old name of HOME_AGENCY, still read so an existing wrangler.jsonc keeps working. */
   SUPERUSER_AGENCY?: string;
+  /**
+   * "true" lets a site administrator turn photo and PDF uploads on (Setup > Features). Anything else keeps uploads off for everyone,
+   * whatever the switch says, so this copy of the app never stores files in R2. Set in wrangler.jsonc.
+   */
+  UPLOADS_ALLOWED?: string;
   /** Secret (never in wrangler.jsonc): Resend API key. Set with `npx wrangler secret put RESEND_API_KEY`. See docs/EMAIL.md. */
   RESEND_API_KEY?: string;
   /** Sender shown on emails, e.g. "Fleet maintenance <no-reply@example.org>" (the same for every agency). An address on a domain verified in Resend. */
@@ -37,18 +39,17 @@ export interface AuthUser extends Actor {
 export type AppEnv = { Bindings: Env; Variables: { user: AuthUser; ctx: ExecutionContext } };
 
 /** The home agency code (upper case). */
-export const homeAgency = (env: { SUPERUSER_AGENCY?: string }): string => (String(env.SUPERUSER_AGENCY ?? '').trim().toUpperCase() || 'GEMA');
+export const homeAgency = (env: { HOME_AGENCY?: string; SUPERUSER_AGENCY?: string }): string =>
+  (String(env.HOME_AGENCY ?? env.SUPERUSER_AGENCY ?? '').trim().toUpperCase() || 'GEMA');
 
-/** Is this email address listed in SUPERUSER_EMAILS? Compared trimmed and case-insensitively. This alone does NOT make someone a super user: see isSuperuserAccount. */
-export function isSuperuserEmail(env: { SUPERUSER_EMAILS?: string }, email: string | null | undefined): boolean {
-  const e = String(email ?? '').trim().toLowerCase();
-  if (!e) return false;
-  return String(env.SUPERUSER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).includes(e);
-}
 /**
- * Is this ACCOUNT a super user? The email must be in SUPERUSER_EMAILS and the account must belong to the home agency (SUPERUSER_AGENCY).
- * The same email in any other agency is an ordinary account. `agencyId` is the account's own agency (users.agency_id), never the agency being viewed.
+ * Is this account a site administrator: a system administrator whose account belongs to the home agency? Site administrators have
+ * every permission and also manage agencies, backups and features. `agencyId` is the account's own agency (users.agency_id), never the
+ * agency being viewed. A system administrator of any other agency has every permission in their own agency only.
  */
-export function isSuperuserAccount(env: { SUPERUSER_EMAILS?: string; SUPERUSER_AGENCY?: string }, email: string | null | undefined, agencyId: string | null | undefined): boolean {
-  return isSuperuserEmail(env, email) && String(agencyId ?? '').toUpperCase() === homeAgency(env);
+export function isSiteAdminAccount(env: { HOME_AGENCY?: string; SUPERUSER_AGENCY?: string }, role: string | null | undefined, agencyId: string | null | undefined): boolean {
+  return role === 'system_admin' && String(agencyId ?? '').toUpperCase() === homeAgency(env);
 }
+
+/** May uploads be turned on in this copy of the app at all? Only when UPLOADS_ALLOWED is "true". */
+export const uploadsAllowed = (env: { UPLOADS_ALLOWED?: string }): boolean => String(env.UPLOADS_ALLOWED ?? '').trim().toLowerCase() === 'true';

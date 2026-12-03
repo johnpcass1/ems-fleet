@@ -143,7 +143,7 @@ export function nextWoNumber(list: { number?: string }[]): string {
   return 'WO-' + String(m + 1).padStart(4, '0');
 }
 export const lineCost = (l: any) => (Number(l.qty) || 0) * (Number(l.unitCost) || 0);
-/** Total cost to GEMA: warranty lines are excluded. */
+/** Total cost to the agency: warranty lines are excluded. */
 export const woTotal = (wo: any) => (wo.lines || []).reduce((s: number, l: any) => s + (l.warranty ? 0 : lineCost(l)), 0);
 export const woWarranty = (wo: any) => (wo.lines || []).reduce((s: number, l: any) => s + (l.warranty ? lineCost(l) : 0), 0);
 

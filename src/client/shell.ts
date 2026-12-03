@@ -14,8 +14,6 @@ import './views-c';
 import './users-ui';
 import './roles-ui';
 import './activity-ui';
-import './buscheck-ui';
-import './buschecks-ui';
 import './agencies-ui';
 
 let queued = false;
@@ -34,7 +32,7 @@ export function render() {
   drawDemoBar();
   let b = demoBannerHtml();
   if (S.connFailed) b += '<div class="banner bad" role="status">Can’t reach the server right now. Showing the last data received.</div>';
-  if (viewingOther() && S.me) b += `<div class="banner info" id="agencyBanner" role="status"><span>Viewing <b>${esc(S.me.agency!.name)}</b> (${esc(S.me.agency!.id)}) as the super user.</span><button class="btn sm" type="button" data-act="agency-back" id="agencyBack">Back to ${esc(S.me.homeAgency!.name)}</button></div>`;
+  if (viewingOther() && S.me) b += `<div class="banner info" id="agencyBanner" role="status"><span>Viewing <b>${esc(S.me.agency!.name)}</b> (${esc(S.me.agency!.id)}) as a site administrator.</span><button class="btn sm" type="button" data-act="agency-back" id="agencyBack">Back to ${esc(S.me.homeAgency!.name)}</button></div>`;
   if (hasSample() && !isDemo()) b += '<div class="banner info mobonly" role="status">Sample data is loaded</div>';
   $('#banners').innerHTML = b;
   const view = $('#view'), ae: any = document.activeElement;
@@ -72,7 +70,7 @@ export function showLogin(message = '') {
   $('#view').innerHTML = `<div class="loginwrap">${brandHtml()}<div class="panel"><div class="pb"><h1>Fleet maintenance</h1><p class="muted small">Log in with your Agency ID, email and password.</p>
     ${message ? `<div class="warnbox" role="status">${esc(message)}</div>` : ''}
     <form id="loginForm" novalidate>
-      <label class="f"><span class="l">Agency ID</span><input id="lg-agency" name="agency" type="text" placeholder="GEMA" value="${esc(last)}" autocomplete="organization" required autocapitalize="characters" spellcheck="false" maxlength="40"></label>
+      <label class="f"><span class="l">Agency ID</span><input id="lg-agency" name="agency" type="text" placeholder="e.g. CITY-EMS" value="${esc(last)}" autocomplete="organization" required autocapitalize="characters" spellcheck="false" maxlength="40"></label>
       <label class="f"><span class="l">Email</span><input id="lg-email" name="email" type="email" autocomplete="username" required autocapitalize="off" spellcheck="false"></label>
       <label class="f"><span class="l">Password</span><input id="lg-pass" name="password" type="password" autocomplete="current-password" required></label>
       <div id="lg-err" class="warnbox bad" role="alert" hidden></div>

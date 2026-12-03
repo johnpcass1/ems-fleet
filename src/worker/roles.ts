@@ -3,15 +3,15 @@
  * ({ [role]: { [key]: boolean } }, only differences from the built-in defaults). Like `features`, it is written only
  * here; the ordinary settings save never touches it.
  *
- * Who: the super user edits any role; a system administrator edits fleet manager and every role below (not system administrator);
- * nobody else. Only the super user can grant Manage people or Change setup, and nobody can grant Backups (it is the super user's alone).
+ * Who: system administrators edit every role below system administrator (a system administrator always has everything); nobody else.
+ * Nobody can grant Backups (site administrators only).
  */
 import { z } from 'zod';
 import type { Env } from './env';
 import { Tx, SEQ, first } from './db';
 import { bad, forbidden, notFound, parse } from './http';
 import { ROLE_LIST } from '../shared/constants';
-import { can, cleanRolePerms, editableRoles, hasPerm, NEVER_GRANTABLE, PERM_KEYS, roleHas, SUPER_ONLY_KEYS, type Actor } from '../shared/perm';
+import { can, cleanRolePerms, editableRoles, hasPerm, NEVER_GRANTABLE, PERM_KEYS, roleHas, type Actor } from '../shared/perm';
 
 async function loadSettingsRaw(env: Env, agency: string) {
   const old = await first<any>(env.DB, 'SELECT data FROM settings WHERE id = ? AND agency_id = ?', agency, agency);
@@ -29,7 +29,6 @@ function checkGrants(actor: Actor, role: string, next: Record<string, boolean>, 
   for (const k of PERM_KEYS) {
     if (NEVER_GRANTABLE.includes(k)) continue;
     if (roleHas(role, k, next) && !roleHas(role, k, before)) {
-      if (SUPER_ONLY_KEYS.includes(k) && !actor.isSuper) throw forbidden('Only the super user can grant that permission.');
       if (!can(actor, k)) throw forbidden('You can only grant permissions you have yourself.');
     }
   }
@@ -65,7 +64,7 @@ const sortKeys = (o: Record<string, boolean>) => Object.fromEntries(Object.entri
 function cleanFor(role: string, overrides: Record<string, boolean>) {
   const next: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(overrides)) {
-    if (NEVER_GRANTABLE.includes(k)) throw bad('Backups are for the super user only and cannot be given to a role.');
+    if (NEVER_GRANTABLE.includes(k)) throw bad('Backups are for site administrators only and cannot be given to a role.');
     if (!PERM_KEYS.includes(k)) throw bad(`Unknown permission: ${k}.`);
     if (v !== hasPerm(role, k)) next[k] = v;
   }

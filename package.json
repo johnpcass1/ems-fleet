@@ -1,10 +1,10 @@
 {
-  "name": "gema-fleet",
+  "name": "ems-fleet",
   "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "GEMA Fleet: fleet maintenance web app for the Guyana EMS ambulance program (Cloudflare Workers + D1 + R2)",
+  "description": "EMS Fleet: free, open-source fleet maintenance and readiness software for ambulances and other public-safety vehicles (Cloudflare Workers + D1 + R2)",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit && vite build",

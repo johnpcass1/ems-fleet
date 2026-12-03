@@ -1,4 +1,4 @@
-/** Agencies screen (super user only): the organisations that share this site. The server answers 403 to everyone else. */
+/** Agencies screen (system administrators of the home agency only): the organisations that share this site. The server answers 403 to everyone else. */
 import { S, hooks, scheduleRender } from './state';
 import { esc, fmtDate, toast, field, inp, val, run, selHtml } from './util';
 import { CURRENCIES } from '../shared/constants';
@@ -19,7 +19,7 @@ export async function loadAgencies(force = false) {
 }
 
 VIEWS.agencies = function () {
-  if (!S.me?.isSuperuser) return '<div class="warnbox bad">You do not have access to this page.</div>';
+  if (!S.me?.isSiteAdmin) return '<div class="warnbox bad">You do not have access to this page.</div>';
   loadAgencies();
   const list = cache;
   const here = S.me.agency?.id;

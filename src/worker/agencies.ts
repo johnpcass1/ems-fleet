@@ -1,12 +1,12 @@
 /**
- * Agencies: the organisations that share this site. Everything here is for the super user only (`actor.isSuper`: an email in SUPERUSER_EMAILS
- * on an account in the home agency, see env.ts); every other account gets 403. The rules for keeping agencies apart are in auth.ts
+ * Agencies: the organisations that share this site. Everything here is for site administrators only (`actor.isSiteAdmin`: a system
+ * administrator whose account is in the home agency, see env.ts); every other account gets 403. The rules for keeping agencies apart are in auth.ts
  * (`requireAuth` decides the agency of each request) and in the `agency_id` filter on every query.
  */
 import { z } from 'zod';
 import type { Context } from 'hono';
 import type { AppEnv, Env } from './env';
-import { homeAgency, isSuperuserEmail } from './env';
+import { homeAgency } from './env';
 import { Tx, SEQ, all, first, auditStmt } from './db';
 import { bad, conflict, forbidden, notFound, nowISO, parse, uid, zText } from './http';
 import { hashPassword, iterationsFor, passwordProblem } from './auth';
@@ -21,7 +21,7 @@ export const normCode = (s: unknown) => String(s ?? '').trim().toUpperCase();
 export interface AgencyRow { id: string; name: string; active: number }
 export const getAgency = (db: D1Database, code: string) => first<AgencyRow>(db, 'SELECT id, name, active FROM agencies WHERE id = ?', code);
 
-const needSuper = (actor: Actor) => { if (!actor.isSuper) throw forbidden('Only the super user can manage agencies.'); };
+const needSiteAdmin = (actor: Actor) => { if (!actor.isSiteAdmin) throw forbidden('Only a system administrator of the home agency can manage agencies.'); };
 
 const shape = (r: any, env: Env) => ({
   id: r.id as string, name: r.name as string, active: !!r.active, isHome: r.id === homeAgency(env),
@@ -30,19 +30,12 @@ const shape = (r: any, env: Env) => ({
 
 /** Every agency, with how many active users and (not decommissioned) vehicles each has. */
 export async function listAgencies(env: Env, actor: Actor) {
-  needSuper(actor);
+  needSiteAdmin(actor);
   const rows = await all(env.DB, `SELECT a.id, a.name, a.active, a.created_at,
     (SELECT COUNT(*) FROM users u WHERE u.agency_id = a.id AND u.active = 1) AS users,
     (SELECT COUNT(*) FROM vehicles v WHERE v.agency_id = a.id AND v.status <> 'decommissioned') AS vehicles
     FROM agencies a ORDER BY (a.id = ?) DESC, a.name COLLATE NOCASE, a.id`, homeAgency(env));
   return { agencies: rows.map((r) => shape(r, env)), homeAgency: homeAgency(env) };
-}
-
-/** Only the home agency may hold an account with a super user's email (see users.ts). */
-export function checkSuperEmailAllowed(env: Env, agencyId: string, email: string) {
-  if (isSuperuserEmail(env, email) && agencyId.toUpperCase() !== homeAgency(env)) {
-    throw bad('That email address is reserved for the site owner and can only be used in the home agency.', 'reserved_email');
-  }
 }
 
 const createIn = z.object({
@@ -61,9 +54,8 @@ const createIn = z.object({
  * administrator's account and the audit rows. The new agency has no bases, vehicles or other records; its administrator sets those up.
  */
 export async function createAgency(env: Env, actor: Actor, body: unknown) {
-  needSuper(actor);
+  needSiteAdmin(actor);
   const i = parse(createIn, body);
-  checkSuperEmailAllowed(env, i.code, i.admin.email);
   const problem = passwordProblem(i.admin.password, i.admin.email);
   if (problem) throw bad(problem);
   if (await getAgency(env.DB, i.code)) throw conflict('That Agency ID is already in use.', 'duplicate_agency');
@@ -84,7 +76,7 @@ export async function createAgency(env: Env, actor: Actor, body: unknown) {
 
 const renameIn = z.object({ name: zText(100).min(1, 'Enter the agency name.') });
 export async function renameAgency(env: Env, actor: Actor, code: string, body: unknown) {
-  needSuper(actor);
+  needSiteAdmin(actor);
   const i = parse(renameIn, body);
   const a = await getAgency(env.DB, normCode(code));
   if (!a) throw notFound('That agency does not exist.');
@@ -96,11 +88,11 @@ export async function renameAgency(env: Env, actor: Actor, code: string, body: u
 }
 
 /**
- * Deactivate: nobody in the agency can sign in, every session of its people ends at once, and a super user who was viewing it is sent back
+ * Deactivate: nobody in the agency can sign in, every session of its people ends at once, and a site administrator who was viewing it is sent back
  * to their own agency. The home agency cannot be deactivated. Reactivate undoes it (people then sign in again). Nothing is deleted.
  */
 export async function setAgencyActive(env: Env, actor: Actor, code: string, active: boolean) {
-  needSuper(actor);
+  needSiteAdmin(actor);
   const a = await getAgency(env.DB, normCode(code));
   if (!a) throw notFound('That agency does not exist.');
   if (!active && a.id === homeAgency(env)) throw bad('The home agency cannot be deactivated.', 'home_agency');
@@ -116,10 +108,10 @@ export async function setAgencyActive(env: Env, actor: Actor, code: string, acti
   return { ok: true };
 }
 
-/** The super user starts viewing another agency (to support it). Only this session changes; the account stays in its own agency. */
+/** A site administrator starts viewing another agency (to support it). Only this session changes; the account stays in its own agency. */
 export async function openAgency(c: Context<AppEnv>, code: string) {
   const u = c.var.user;
-  needSuper(u);
+  needSiteAdmin(u);
   const a = await getAgency(c.env.DB, normCode(code));
   if (!a) throw notFound('That agency does not exist.');
   if (!a.active) throw bad('That agency is deactivated. Reactivate it first.', 'agency_inactive');
@@ -131,10 +123,10 @@ export async function openAgency(c: Context<AppEnv>, code: string) {
   return { ok: true, agency: { id: a.id, name: a.name } };
 }
 
-/** Back to the super user's own agency. */
+/** Back to the site administrator's own agency. */
 export async function backToHome(c: Context<AppEnv>) {
   const u = c.var.user;
-  needSuper(u);
+  needSiteAdmin(u);
   const now = nowISO();
   const stmts = [c.env.DB.prepare('UPDATE sessions SET acting_agency_id = NULL, updated_at = ? WHERE id = ?').bind(now, u.sessionId)];
   if (u.agencyId !== u.homeAgencyId) stmts.push(auditStmt(c.env.DB, { agencyId: u.agencyId, at: now, userId: u.id, email: u.email, action: 'agency.close', entityType: 'agency', entityId: u.agencyId }));

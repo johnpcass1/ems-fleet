@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { gunzipSync } from 'node:zlib';
-import { api, as, seedDemo, superCookie, E } from './helpers';
+import { api, as, seedDemo, siteAdminCookie, E, otherAgencyAdminCookie } from './helpers';
 import { backupStep, listBackups, BACKUP_TABLES, KEEP_BACKUPS } from '../../src/worker/backup';
 import worker from '../../src/worker/index';
 
@@ -102,9 +102,9 @@ describe('nightly backup', () => {
 });
 
 describe('backup admin API', () => {
-  it('lists, runs, downloads; only for the super user, not even the system administrator', async () => {
-    const admin = (await as('system_admin')).cookie;
-    const su = await superCookie();
+  it('lists, runs, downloads; only for system administrators of the home agency, not another agency\'s', async () => {
+    const admin = await otherAgencyAdminCookie();
+    const su = await siteAdminCookie();
     const fm = (await as('fleet_manager')).cookie;
     expect((await api('GET', '/api/admin/backups', { cookie: fm })).status).toBe(403);
     expect((await api('POST', '/api/admin/backups/step', { cookie: fm, body: {} })).status).toBe(403);

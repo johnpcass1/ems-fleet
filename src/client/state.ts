@@ -1,18 +1,17 @@
 /** Client-side data cache, session info and the lookups the views share. */
 import { RANK, addDays, avgHoursPerDay, daysBetween, pmTaskStatus, projectDue, woTotal } from '../shared/pure';
-import { STATUS, isAvail, isOos } from '../shared/constants';
-import { SHORTAGE_SOURCE } from '../shared/buscheck';
+import { STATUS, isAvail, isOos, SHORTAGE_SOURCE } from '../shared/constants';
 import { canOnVehicle, canWorkWO, can as canActor, type Actor } from '../shared/perm';
 import { esc, todayStr, setCurrencySource } from './util';
 
-export const COLS = ['bases', 'pmPrograms', 'vehicles', 'meterReadings', 'statusEvents', 'issues', 'workOrders', 'parts', 'mechanics', 'settings', 'moves', 'people', 'busCheckLists'];
+export const COLS = ['bases', 'pmPrograms', 'vehicles', 'meterReadings', 'statusEvents', 'issues', 'workOrders', 'parts', 'mechanics', 'settings', 'moves', 'people'];
 export const D: Record<string, Record<string, any>> = {};
 export const LST: Record<string, any[]> = {};
 COLS.forEach((c) => { D[c] = {}; LST[c] = []; });
 
 export interface AgencyRef { id: string; name: string }
-/** `agency` is the agency whose data is on screen; `homeAgency` is the one the account belongs to (they differ only while a super user is viewing another agency). */
-export interface Me extends Actor { mustChangePassword: boolean; isSuperuser?: boolean; agency?: AgencyRef; homeAgency?: AgencyRef }
+/** `agency` is the agency whose data is on screen; `homeAgency` is the one the account belongs to (they differ only while a site administrator is viewing another agency). */
+export interface Me extends Actor { mustChangePassword: boolean; isSiteAdmin?: boolean; agency?: AgencyRef; homeAgency?: AgencyRef }
 /** Mutable app-wide flags. */
 export const S = {
   me: null as Me | null,
@@ -21,6 +20,7 @@ export const S = {
   cursor: 0,
   connFailed: false,
   emailEnabled: false, // the server can send invite and reset emails
+  uploadsAllowed: false, // this copy of the app may store photos and PDFs at all (UPLOADS_ALLOWED in the deploy settings)
   idxVer: -1,
   IDX: {} as any,
 };
@@ -32,8 +32,8 @@ const LS_AGENCY = 'fleet-agency';
 export const lastAgency = () => { try { return localStorage.getItem(LS_AGENCY) || ''; } catch { return ''; } };
 export const rememberAgency = (code: string) => { try { localStorage.setItem(LS_AGENCY, code); } catch { /* storage may be blocked */ } };
 export const agencyName = () => S.me?.agency?.name || 'Fleet maintenance';
-/** True while a super user is looking at an agency other than their own. */
-export const viewingOther = () => !!S.me?.isSuperuser && !!S.me.agency && !!S.me.homeAgency && S.me.agency.id !== S.me.homeAgency.id;
+/** True while a site administrator is looking at an agency other than their own. */
+export const viewingOther = () => !!S.me?.isSiteAdmin && !!S.me.agency && !!S.me.homeAgency && S.me.agency.id !== S.me.homeAgency.id;
 
 export const ui: any = {
   vehicleId: null, vtab: 'overview', period: 90, selIssues: [], drawer: null,
@@ -79,10 +79,10 @@ export const scheduleRender = () => renderHook();
 /** The server sends the person's current role and permissions with every sync. Returns true when something changed, so the screen is redrawn. */
 export function applyMe(m: any): boolean {
   if (!m || !S.me) return false;
-  const sig = (x: any) => JSON.stringify([x.role, x.baseIds, x.mechanicId, x.isSuperuser, x.perms, x.agency, x.homeAgency]);
+  const sig = (x: any) => JSON.stringify([x.role, x.baseIds, x.mechanicId, x.isSiteAdmin, x.perms, x.agency, x.homeAgency]);
   if (sig(S.me) === sig(m)) return false;
   const was = S.me.agency?.id;
-  Object.assign(S.me, { role: m.role, baseIds: m.baseIds, mechanicId: m.mechanicId, isSuperuser: !!m.isSuperuser, perms: m.perms, agency: m.agency ?? S.me.agency, homeAgency: m.homeAgency ?? S.me.homeAgency });
+  Object.assign(S.me, { role: m.role, baseIds: m.baseIds, mechanicId: m.mechanicId, isSiteAdmin: !!m.isSiteAdmin, perms: m.perms, agency: m.agency ?? S.me.agency, homeAgency: m.homeAgency ?? S.me.homeAgency });
   // Another tab of the same login switched agency: the lists cached for the old one are not valid any more (the sync answer itself is a full reload).
   if (was && S.me.agency && was !== S.me.agency.id) void hooks.agencySwitched();
   return true;
@@ -91,7 +91,7 @@ export function applySync(res: any) {
   if (res.full) COLS.forEach((c) => { D[c] = {}; });
   for (const c of Object.keys(res.data || {})) {
     if (!D[c]) continue;
-    // Equipment shortages are not vehicle problems. The server never sends them in `issues`; this keeps them out even if one ever slipped through.
+    // Equipment shortages (from the removed bus check feature) are not vehicle problems. The server never sends them in `issues`; this keeps them out even if one ever slipped through.
     for (const d of res.data[c]) if (!(c === 'issues' && d.source === SHORTAGE_SOURCE)) D[c][d.id] = d;
   }
   for (const c of Object.keys(res.deleted || {})) for (const id of res.deleted[c]) if (D[c]) delete D[c][id];
@@ -121,10 +121,10 @@ export const nameOf = (id: any) => (id && D.people[id]?.name) || 'Someone';
 /** The agency's one settings record (its id is the agency code; the server only ever sends the agency's own). */
 export const agencySettings = (): any => LST.settings[0] || {};
 setCurrencySource(() => agencySettings().currency);
-export const settings = () => ({ currency: 'GYD', approvalThresholdGYD: 150000, dueSoonHours: 25, dueSoonDays: 14, comebackDays: 30, dueSoonKm: 1000, busCheckShifts: '07:00, 19:00', ...agencySettings() });
+export const settings = () => ({ currency: 'GYD', approvalThresholdGYD: 150000, dueSoonHours: 25, dueSoonDays: 14, comebackDays: 30, dueSoonKm: 1000, ...agencySettings() });
 /** Photo and PDF uploads switch (Setup). Anything but a real `true` (including a missing key) means OFF. */
-export const featureUploads = () => agencySettings().features?.uploads === true;
-/** 'on' = may upload; 'off' = the site-wide switch is off (super user only can change it); 'noperm' = switch is on but this person has no upload permission. */
+export const featureUploads = () => S.uploadsAllowed === true && agencySettings().features?.uploads === true;
+/** 'on' = may upload; 'off' = the switch is off or uploads are locked off for this site (only home-agency system administrators can change the switch); 'noperm' = switch is on but this person has no upload permission. */
 export const uploadState = (): 'on' | 'off' | 'noperm' => (!featureUploads() ? 'off' : can('upload') ? 'on' : 'noperm');
 export const uploadsOn = () => uploadState() === 'on';
 export const vehiclesSorted = () => LST.vehicles.slice().sort((a, b) => String(a.unit).localeCompare(String(b.unit), undefined, { numeric: true }));

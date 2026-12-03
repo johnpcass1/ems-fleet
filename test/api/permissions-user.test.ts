@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { api, as, seedDemo, syncAll, row, rows, superCookie, setUploads, SUPER_EMAIL, PASSWORD, E } from './helpers';
+import { api, as, seedDemo, syncAll, row, rows, siteAdminCookie, setUploads, SITE_ADMIN_EMAIL, PASSWORD, E } from './helpers';
 
 let fm: string, admin: string, su: string, crew: string, crewId: string, hqCrew: string, hqCrewId: string, fmId: string, adminId: string, suId: string;
 const perms = (cookie: string, id: string, overrides: Record<string, boolean>) => api('POST', `/api/users/${id}/permissions`, { cookie, body: { overrides } });
@@ -8,37 +8,39 @@ beforeEach(async () => {
   await seedDemo();
   const f = await as('fleet_manager', { email: 'fm@gema.test' }); fm = f.cookie; fmId = f.user.id;
   const a = await as('system_admin', { email: 'admin@gema.test' }); admin = a.cookie; adminId = a.user.id;
-  su = await superCookie(); suId = await idOf(SUPER_EMAIL);
+  su = await siteAdminCookie(); suId = await idOf(SITE_ADMIN_EMAIL);
   const c = await as('crew', { email: 'crew@gema.test' }); crew = c.cookie; crewId = c.user.id;
   const h = await as('crew', { email: 'hq@gema.test', baseIds: ['b-hq'] }); hqCrew = h.cookie; hqCrewId = h.user.id;
 });
 
-describe('super user', () => {
-  it('is flagged in the session and login responses, and only for the listed address', async () => {
-    const r = await api('POST', '/api/auth/login', { body: { agencyId: 'GEMA', email: SUPER_EMAIL, password: PASSWORD } });
-    expect(r.json.user.isSuperuser).toBe(true);
+describe('system administrators', () => {
+  it('a system administrator of the home agency is flagged as a site administrator in the session and login responses', async () => {
+    const r = await api('POST', '/api/auth/login', { body: { agencyId: 'GEMA', email: SITE_ADMIN_EMAIL, password: PASSWORD } });
+    expect(r.json.user.isSiteAdmin).toBe(true);
     expect(r.json.user.perms.backups).toBe(true);
-    expect((await api('GET', '/api/auth/session', { cookie: su })).json.user.isSuperuser).toBe(true);
-    expect((await api('GET', '/api/auth/session', { cookie: fm })).json.user.isSuperuser).toBe(false);
+    expect((await api('GET', '/api/auth/session', { cookie: su })).json.user.isSiteAdmin).toBe(true);
+    expect((await api('GET', '/api/auth/session', { cookie: admin })).json.user.isSiteAdmin).toBe(true); // every GEMA system administrator
+    expect((await api('GET', '/api/auth/session', { cookie: fm })).json.user.isSiteAdmin).toBe(false);
   });
-  it('has every permission whatever the role, including backups and features', async () => {
+  it('has every permission, including backups and features', async () => {
     expect((await api('GET', '/api/admin/backups', { cookie: su })).status).toBe(200);
+    expect((await api('GET', '/api/admin/backups', { cookie: admin })).status).toBe(200);
     expect((await api('GET', '/api/admin/backups', { cookie: fm })).status).toBe(403);
     expect((await api('GET', '/api/users', { cookie: su })).status).toBe(200);
     const list = (await api('GET', '/api/users', { cookie: su })).json.users;
-    expect(list.find((x: any) => x.email === SUPER_EMAIL).isSuperuser).toBe(true);
+    expect(list.find((x: any) => x.email === SITE_ADMIN_EMAIL).isSiteAdmin).toBe(true);
   });
-  it('nobody else can edit, deactivate, change the role or permissions of, set the password of or send links to the super user (403)', async () => {
-    for (const c of [fm, admin]) {
-      expect((await api('PUT', `/api/users/${suId}`, { cookie: c, body: { name: 'x', role: 'viewer' } })).status).toBe(403);
-      expect((await api('POST', `/api/users/${suId}/deactivate`, { cookie: c })).status).toBe(403);
-      expect((await api('POST', `/api/users/${suId}/password`, { cookie: c, body: { password: 'another-long-pass-1' } })).status).toBe(403);
-      expect((await api('POST', `/api/users/${suId}/reset-link`, { cookie: c })).status).toBe(403);
-      expect((await api('POST', `/api/users/${suId}/invite`, { cookie: c })).status).toBe(403);
-      expect((await perms(c, suId, { upload: false })).status).toBe(403);
-    }
-    expect((await row('SELECT role, active FROM users WHERE id = ?', suId))).toMatchObject({ role: 'system_admin', active: 1 });
+  it('a fleet manager cannot touch a system administrator; another system administrator can; nobody has per-person permissions to change', async () => {
+    expect((await api('PUT', `/api/users/${suId}`, { cookie: fm, body: { name: 'x', role: 'viewer' } })).status).toBe(403);
+    expect((await api('POST', `/api/users/${suId}/deactivate`, { cookie: fm })).status).toBe(403);
+    expect((await api('POST', `/api/users/${suId}/password`, { cookie: fm, body: { password: 'another-long-pass-1' } })).status).toBe(403);
+    expect((await api('POST', `/api/users/${suId}/reset-link`, { cookie: fm })).status).toBe(403);
+    expect((await api('POST', `/api/users/${suId}/invite`, { cookie: fm })).status).toBe(403);
+    expect((await perms(fm, suId, { upload: false })).status).toBe(403);
+    expect((await api('PUT', `/api/users/${suId}`, { cookie: admin, body: { name: 'Renamed Admin', role: 'system_admin' } })).status).toBe(200);
+    expect((await perms(admin, suId, { upload: false })).status).toBe(400); // a system administrator always has everything
     expect((await perms(su, suId, { upload: false })).status).toBe(403); // not even themselves
+    expect((await row('SELECT role, active FROM users WHERE id = ?', suId))).toMatchObject({ role: 'system_admin', active: 1 });
   });
   it('is unaffected by overrides stored on its own row', async () => {
     await E.DB.prepare("UPDATE users SET perm_overrides = '{\"report\":false,\"users\":false}' WHERE id = ?").bind(suId).run();
@@ -108,40 +110,28 @@ describe('who can edit whose permissions and roles', () => {
     for (const id of [crewId, hqCrewId, fm2, adminId, suId, fmId]) expect((await perms(fm, id, { upload: false })).status, id).toBe(403);
     expect((await perms(admin, fm2, { upload: false })).status).toBe(200); // the system admin can
     expect((await perms(admin, adminId, { upload: false })).status).toBe(403);
-    expect((await perms(admin, suId, { upload: false })).status).toBe(403);
+    expect((await perms(admin, suId, { upload: false })).status).toBe(400);
     expect((await api('PUT', `/api/users/${fmId}`, { cookie: fm, body: { name: 'Me', role: 'crew' } })).status).toBe(400); // own role
     expect((await api('PUT', `/api/users/${fm2}`, { cookie: fm, body: { name: 'x', role: 'crew' } })).status).toBe(403);
   });
-  it('a system admin can edit fleet managers and below, but not other system admins', async () => {
+  it('a system admin can manage everyone else, other system admins included, but a system admin has no per-person permissions', async () => {
     const admin2 = (await as('system_admin', { email: 'admin2@gema.test' })).user.id;
     expect((await perms(admin, fmId, { cancelWO: false })).status).toBe(200);
-    expect((await perms(admin, admin2, { cancelWO: false })).status).toBe(403);
-    expect((await perms(su, admin2, { cancelWO: false })).status).toBe(200);
+    expect((await perms(admin, admin2, { cancelWO: false })).status).toBe(400);
     expect((await perms(su, fmId, { cancelWO: false })).status).toBe(200);
+    expect((await api('PUT', `/api/users/${admin2}`, { cookie: admin, body: { name: 'Demoted', role: 'fleet_manager' } })).status).toBe(200);
+    expect((await row('SELECT role FROM users WHERE id = ?', admin2)).role).toBe('fleet_manager');
   });
-  it('an editor can only turn ON what they have themselves; only the super user grants users or setup; nobody grants backups', async () => {
-    // a system admin who lost `approve` cannot hand it to a crew member
-    await perms(su, adminId, { approve: false });
-    expect((await perms(admin, crewId, { approve: true })).status).toBe(403);
-    expect((await perms(admin, crewId, { createWO: true })).status).toBe(200);
-    for (const k of ['users', 'setup']) {
-      expect((await perms(fm, crewId, { [k]: true })).status, 'fm ' + k).toBe(403);
-      expect((await perms(admin, hqCrewId, { [k]: true })).status, 'admin ' + k).toBe(403);
-    }
-    // backups can never be granted: rejected for everyone including the super user
-    for (const c of [fm, admin, su]) expect((await perms(c, hqCrewId, { backups: true })).status, 'backups').toBeGreaterThanOrEqual(400);
-    expect((await perms(su, hqCrewId, { backups: true })).status).toBe(400);
-    expect((await perms(su, hqCrewId, { users: true, setup: true })).status).toBe(200);
+  it('a system admin can grant anything but backups; nobody grants backups; stored backups overrides are ignored', async () => {
+    for (const k of ['users', 'setup', 'approve']) expect((await perms(fm, crewId, { [k]: true })).status, 'fm ' + k).toBe(403);
+    expect((await perms(admin, hqCrewId, { users: true, setup: true })).status).toBe(200);
     expect((await api('GET', '/api/users', { cookie: hqCrew })).status).toBe(200);
+    for (const c of [fm, admin, su]) expect((await perms(c, crewId, { backups: true })).status, 'backups').toBeGreaterThanOrEqual(400);
+    expect((await perms(su, crewId, { backups: true })).status).toBe(400);
     expect((await api('GET', '/api/admin/backups', { cookie: hqCrew })).status).toBe(403);
     expect((await api('GET', '/api/auth/me', { cookie: hqCrew })).json.user.perms.backups).toBe(false);
-    // a stored `backups` override (from before this rule) is ignored
     await E.DB.prepare("UPDATE users SET perm_overrides = '{\"backups\":true,\"users\":true}' WHERE id = ?").bind(hqCrewId).run();
     expect((await api('GET', '/api/admin/backups', { cookie: hqCrew })).status).toBe(403);
-    // untouched values do not count as grants: a system admin can save a form where someone else's admin override is already on
-    await perms(su, hqCrewId, { users: true, setup: true });
-    expect((await perms(admin, hqCrewId, { users: true, setup: true, upload: false })).status).toBe(200);
-    expect(JSON.parse((await row('SELECT perm_overrides o FROM users WHERE id = ?', hqCrewId)).o)).toMatchObject({ users: true, upload: false });
   });
   it('turning things off is always allowed to a manager of that person', async () => {
     await perms(su, crewId, { users: true });
@@ -156,7 +146,7 @@ describe('who can edit whose permissions and roles', () => {
     expect((await mk(fm, 'mechanic', 'n4@gema.test')).status).toBe(400);
     expect((await mk(fm, 'viewer', 'n5@gema.test')).status).toBe(200);
     expect((await mk(admin, 'fleet_manager', 'n6@gema.test')).status).toBe(200);
-    expect((await mk(admin, 'system_admin', 'n7@gema.test')).status).toBe(403);
+    expect((await mk(admin, 'system_admin', 'n7@gema.test')).status).toBe(200);
     expect((await mk(su, 'system_admin', 'n8@gema.test')).status).toBe(200);
     // promoting
     expect((await api('PUT', `/api/users/${crewId}`, { cookie: fm, body: { name: 'x', role: 'fleet_manager' } })).status).toBe(403);
@@ -198,7 +188,7 @@ describe('migration 0003', () => {
 
 describe('self-edits cannot widen your own reach', () => {
   it('someone granted "Manage people" can rename themselves but not change their own bases or linked mechanic', async () => {
-    const su = await superCookie();
+    const su = await siteAdminCookie();
     const s = await as('base_supervisor', { email: 'sup-self@gema.test', baseIds: ['b-hq'] });
     expect((await perms(su, s.user.id, { users: true })).status).toBe(200);
     const put = (body: any) => api('PUT', `/api/users/${s.user.id}`, { cookie: s.cookie, body: { role: 'base_supervisor', mechanicId: null, ...body } });
@@ -206,8 +196,8 @@ describe('self-edits cannot widen your own reach', () => {
     expect((await put({ name: 'Renamed Supervisor', baseIds: ['b-hq', 'b-linden'] })).status).toBe(403);
     expect(JSON.parse((await row('SELECT base_ids FROM users WHERE id = ?', s.user.id)).base_ids)).toEqual(['b-hq']);
   });
-  it('the super user can still edit their own bases', async () => {
-    const su = await superCookie();
+  it('a system administrator can still edit their own bases', async () => {
+    const su = await siteAdminCookie();
     const me = (await api('GET', '/api/auth/session', { cookie: su })).json.user;
     const r = await api('PUT', `/api/users/${me.id}`, { cookie: su, body: { name: me.name, role: me.role, baseIds: ['b-hq'], mechanicId: null } });
     expect(r.status).toBe(200);
