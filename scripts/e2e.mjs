@@ -5,8 +5,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { chromium } from 'playwright';
-/** Units already used by a bus check in an earlier screen config of this run (each config checks a different unit). */
-const USED_BC_UNITS = new Set();
 
 let PORT = 8799, BASE = `http://localhost:${PORT}`, PERSIST = '.wrangler/e2e';
 const SHOTS = 'docs/screenshots';
@@ -32,7 +30,7 @@ async function startServer({ port = 8799, persist = '.wrangler/e2e', email = fal
   PORT = port; BASE = `http://localhost:${PORT}`; PERSIST = persist;
   rmSync(persist, { recursive: true, force: true });
   const common = ['--persist-to', persist];
-  const vars = ['--var', 'PBKDF2_ITERATIONS:2000', '--var', 'SUPERUSER_EMAILS:admin@example.org', ...(email ? ['--var', `APP_URL:${BASE}`, '--var', 'RESEND_API_KEY:re_e2e_not_a_real_key', '--var', 'MAIL_FROM:GEMA Fleet <no-reply@gema.test>', '--var', 'MAIL_SINK:1'] : [])];
+  const vars = ['--var', 'PBKDF2_ITERATIONS:2000', '--var', 'UPLOADS_ALLOWED:true', ...(email ? ['--var', `APP_URL:${BASE}`, '--var', 'RESEND_API_KEY:re_e2e_not_a_real_key', '--var', 'MAIL_FROM:GEMA Fleet <no-reply@gema.test>', '--var', 'MAIL_SINK:1'] : [])];
   log('Building...');
   let r = sh('npx', ['vite', 'build'], { stdio: 'pipe' }); if (r.status) throw new Error(r.stdout + r.stderr);
   r = sh('npx', ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', ...common], { stdio: 'pipe' }); if (r.status) throw new Error(r.stdout + r.stderr);
@@ -173,7 +171,7 @@ async function adminFlow(page, cfg, tag, secrets, errs) {
     if ((await loc.getAttribute('aria-disabled')) !== 'true') throw new Error('no aria-disabled');
     if (!/turned off for now/.test((await loc.getAttribute('title')) || '')) throw new Error('no tooltip');
   };
-  await check(page, 'super user: Setup shows the Features panel, uploads OFF by default, no uploads switch in the ordinary settings', async () => {
+  await check(page, 'system administrator of the home agency: Setup shows the Features panel, uploads OFF by default, no uploads switch in the ordinary settings', async () => {
     await page.goto(BASE + '/#setup'); await page.waitForSelector('#featuresPanel');
     if (await page.locator('#ft-uploads').isChecked()) throw new Error('uploads switch is on by default');
     if (!/Photo and PDF uploads/.test(await page.locator('label[for=ft-uploads]').innerText())) throw new Error('label');
@@ -215,7 +213,7 @@ async function adminFlow(page, cfg, tag, secrets, errs) {
     await shot('10a-wo-uploads-off'); await noOverflow(page);
     await page.keyboard.press('Escape');
   }, tag);
-  await check(page, 'super user: turn uploads on in Features', async () => {
+  await check(page, 'system administrator of the home agency: turn uploads on in Features', async () => {
     await setUploadsInSetup(true);
     await page.reload(); await page.waitForSelector('#ft-uploads');
     if (!(await page.locator('#ft-uploads').isChecked())) throw new Error('switch did not stick');
@@ -314,24 +312,24 @@ async function adminFlow(page, cfg, tag, secrets, errs) {
     secrets.mech = { email: `mech-${tag}@example.org`, pass: await mk('Mechanic ' + tag, `mech-${tag}@example.org`, 'mechanic') };
     if (!(await page.getByText(`crew-${tag}@example.org`).count())) throw new Error('new user not listed');
   }, tag);
-  await check(page, 'users: super user badge, Permissions drawer for a crew member, a fleet manager and a system administrator are created', async () => {
+  await check(page, 'users: no Super user label anywhere, Permissions drawer for a crew member, a fleet manager and a second system administrator are created', async () => {
     await page.goto(BASE + '/#users'); await page.waitForSelector('#usersTable');
     const me = page.locator('#usersTable tr', { hasText: secrets.adminEmail });
-    if (!/Super user/.test(await me.innerText())) throw new Error('no Super user badge');
+    if (/Super user/i.test(await page.locator('#view').innerText())) throw new Error('Super user label on the Users screen');
     if (await me.getByRole('button', { name: 'Permissions' }).count()) throw new Error('Permissions offered for yourself');
-    if (!/Super user/.test(await page.locator('#userbar').textContent())) throw new Error('no Super user label in the sidebar');
+    if (/Super user/i.test(await page.locator('#userbar').textContent())) throw new Error('Super user label in the sidebar');
     const crewRow = page.locator('#usersTable tr', { hasText: secrets.crew.email });
     await crewRow.getByRole('button', { name: 'Permissions' }).click();
     await page.waitForSelector('#permsForm');
     if ((await page.locator('#permsForm input[data-perm]').count()) < 19) throw new Error('too few permission switches');
-    if (await page.locator('#permsForm input[data-perm]:disabled').count()) throw new Error('the super user should be able to change every switch');
+    if (await page.locator('#permsForm input[data-perm]:disabled').count()) throw new Error('a system administrator should be able to change every switch');
     if (!(await page.locator('#perm-report').isChecked()) || (await page.locator('#perm-move').isChecked())) throw new Error('crew defaults wrong');
     await page.locator('#perm-move').check();
     if (!(await page.locator('#chg-move').isVisible())) throw new Error('no Changed badge');
     await page.click('#rst-move'); if (await page.locator('#perm-move').isChecked()) throw new Error('reset to role default did not work');
     await shot('16-permissions-drawer'); await noOverflow(page);
     await page.click('#perm-cancel'); await page.waitForSelector('#drawerRoot .drawer', { state: 'detached' });
-    // a fleet manager and a non-super system administrator, for the checks further down (created through the API as the super user)
+    // a fleet manager and a second system administrator, for the checks further down (created through the API)
     for (const [k, role] of [['fm', 'fleet_manager'], ['sysadm', 'system_admin']]) {
       secrets[k] = { email: `${k}-${tag}@example.org`, pass: `Typed-${k}-${tag}-9` };
       const st = await page.evaluate(async ([email, password, role]) => (await fetch('/api/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'gema-fleet' }, body: JSON.stringify({ email, name: 'Person ' + email, role, password }) })).status, [secrets[k].email, secrets[k].pass, role]);
@@ -377,7 +375,7 @@ async function adminFlow(page, cfg, tag, secrets, errs) {
   await check(page, 'logout', async () => { await logout(page); }, tag);
 }
 
-/** A fleet manager and a non-super system administrator: no Features panel, disabled upload buttons, hierarchy in the Users screen; and a permission change reaching a crew member's open screen. */
+/** A fleet manager and a second system administrator: no Features panel for the fleet manager, disabled upload buttons, hierarchy in the Users screen; and a permission change reaching a crew member's open screen. */
 async function managersFlow(browser, ctxOpts, tag, secrets) {
   const mk = async (who) => {
     const ctx = await newCtx(browser, ctxOpts); const page = await ctx.newPage(); page.setDefaultTimeout(10000);
@@ -437,7 +435,7 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     await fm.page.goto(BASE + '/#roles'); await fm.page.waitForTimeout(400);
     if (await fm.page.locator('#roleMatrix').count()) throw new Error('fleet manager reached the Roles & permissions screen');
   }, tag);
-  await check(su.page, 'super user: Roles & permissions matrix, revoke Report problems from crew; the crew member loses the button within one sync; reset brings it back', async () => {
+  await check(su.page, 'system administrator: Roles & permissions matrix, revoke Report problems from crew; the crew member loses the button within one sync; reset brings it back', async () => {
     await crew.page.goto(BASE + '/#board'); await crew.page.waitForSelector('#boardReport');
     await su.page.goto(BASE + '/#roles'); await su.page.waitForSelector('#roleMatrix');
     if (!/These are the defaults for each role\. You can still adjust one person under Users/.test(await su.page.locator('#rolesNote').innerText())) throw new Error('help text missing');
@@ -446,8 +444,8 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     const picker = await su.page.locator('#rp-pick').isVisible();
     if (picker) await su.page.selectOption('#rp-pick', 'crew');
     await su.page.waitForTimeout(150);
-    if (await su.page.locator('#rp-crew-report').isDisabled()) throw new Error('crew cell not editable for the super user');
-    if (await su.page.locator('#rp-system_admin-report').isDisabled()) throw new Error('super user cannot edit the system_admin column');
+    if (await su.page.locator('#rp-crew-report').isDisabled()) throw new Error('crew cell not editable for a system administrator');
+    if (!(await su.page.locator('#rp-system_admin-report').isDisabled())) throw new Error('the system_admin column should be read-only (a system administrator always has everything)');
     await su.page.locator('#rp-crew-report').uncheck();
     await su.page.locator('#rchg-crew-report').waitFor({ timeout: 3000 }).catch(() => { throw new Error('no Changed from default marker'); });
     // one Save for the whole page, at the top right; nothing is saved until it is pressed
@@ -498,26 +496,23 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     await crew.page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await crew.page.waitForSelector('#boardReport', { timeout: 15000 });
   }, tag);
-  await check(sa.page, 'system administrator: Roles & permissions with the system_admin column read-only; Permissions drawer for a crew member; no Backups', async () => {
+  await check(sa.page, 'second system administrator: Roles & permissions with the system_admin column read-only; Permissions drawer for a crew member; Backups', async () => {
     await sa.page.goto(BASE + '/#roles'); await sa.page.waitForSelector('#roleMatrix');
     if (await sa.page.locator('#rp-pick').isVisible()) { await sa.page.selectOption('#rp-pick', 'system_admin'); await sa.page.waitForTimeout(100); await shot(sa.page, '17c-roles-readonly-sysadmin'); }
     const dis = await sa.page.$$eval('input[data-role="system_admin"]', (x) => x.every((i) => i.disabled));
     if (!dis) throw new Error('system_admin column is editable by a system admin');
     if (!/View only/.test(await sa.page.locator('th[data-role="system_admin"]').innerText())) throw new Error('no View only label');
     if (await sa.page.locator('input[data-role="fleet_manager"]:disabled').count() === await sa.page.locator('input[data-role="fleet_manager"]').count()) throw new Error('fleet_manager column not editable');
-    if (!(await sa.page.locator('#rp-crew-users').isDisabled())) throw new Error('system admin can switch on Manage people for crew');
+    if (await sa.page.locator('#rp-crew-users').isDisabled()) throw new Error('a system admin cannot switch on Manage people for crew');
     await shot(sa.page, '17d-roles-system-admin'); await noOverflow(sa.page);
     await sa.page.goto(BASE + '/#users'); await sa.page.waitForSelector('#usersTable');
-    if (await sa.page.locator('#backupsPanel').count()) throw new Error('system admin sees the Backups panel');
+    await sa.page.waitForSelector('#backupsPanel'); // every system administrator of the home agency sees backups
     const st = await sa.page.evaluate(async () => (await fetch('/api/admin/backups', { credentials: 'same-origin' })).status);
-    if (st !== 403) throw new Error('backups list answered ' + st);
+    if (st !== 200) throw new Error('backups list answered ' + st);
     await crew.page.goto(BASE + '/#board'); await crew.page.waitForSelector('#boardReport');
     await sa.page.locator('#usersTable tr', { hasText: secrets.crew.email }).getByRole('button', { name: 'Permissions' }).click();
     await sa.page.waitForSelector('#permsForm');
-    for (const k of ['users', 'setup']) {
-      if (!(await sa.page.locator(`#perm-${k}`).isDisabled())) throw new Error(k + ' should be disabled');
-      if (!/Only the super user can grant this/.test(await sa.page.locator(`#why-${k}`).innerText())) throw new Error('no reason for ' + k);
-    }
+    for (const k of ['users', 'setup']) if (await sa.page.locator(`#perm-${k}`).isDisabled()) throw new Error(k + ' should be enabled for a system administrator');
     if (await sa.page.locator('#perm-backups').count()) throw new Error('Backups listed in the drawer');
     await sa.page.locator('#perm-report').uncheck();
     if (!(await sa.page.locator('#chg-report').isVisible())) throw new Error('no Changed badge');
@@ -533,14 +528,15 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     await crew.page.waitForSelector('#boardReport', { timeout: 15000 });
     for (let i = sa.errs.length - 1; i >= 0; i--) if (/403/.test(sa.errs[i])) sa.errs.splice(i, 1);
   }, tag);
-  await check(sa.page, 'system administrator (not super): no Features panel, no actions on the super user, cannot assign system admin', async () => {
-    await sa.page.goto(BASE + '/#setup'); await sa.page.waitForSelector('#settingsForm');
-    if (await sa.page.locator('#featuresPanel').count()) throw new Error('system admin sees Features');
+  await check(sa.page, 'second system administrator: sees Features, can manage the other system administrator (no Permissions for them), can assign system admin', async () => {
+    await sa.page.goto(BASE + '/#setup'); await sa.page.waitForSelector('#featuresPanel');
     await sa.page.goto(BASE + '/#users'); await sa.page.waitForSelector('#usersTable tr:has-text("' + secrets.fm.email + '")');
-    if (await sa.page.locator('#usersTable tr', { hasText: secrets.adminEmail }).getByRole('button').filter({ hasNotText: 'View activity' }).count()) throw new Error('actions on the super user');
+    const other = sa.page.locator('#usersTable tr', { hasText: secrets.adminEmail });
+    if (!(await other.getByRole('button', { name: 'Edit' }).count())) throw new Error('cannot edit the other system administrator');
+    if (await other.getByRole('button', { name: 'Permissions' }).count()) throw new Error('Permissions offered for a system administrator');
     if (!(await sa.page.locator('#usersTable tr', { hasText: secrets.fm.email }).getByRole('button', { name: 'Permissions' }).count())) throw new Error('no Permissions for fleet manager');
     await sa.page.click('#addUser'); await sa.page.waitForSelector('#uf-role');
-    if ((await sa.page.$$eval('#uf-role option', (o) => o.map((x) => x.value))).includes('system_admin')) throw new Error('system admin can assign system admin');
+    if (!(await sa.page.$$eval('#uf-role option', (o) => o.map((x) => x.value))).includes('system_admin')) throw new Error('system admin cannot assign system admin');
     await sa.page.keyboard.press('Escape');
   }, tag);
   /* ---- Activity history ---- */
@@ -557,7 +553,7 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
   const rowsOf = (pg) => pg.locator('.actrow');
   const waitRows = (pg) => pg.waitForSelector('.actrow');
   const panelText = (pg) => pg.locator('#actPanel').innerText();
-  await check(su.page, 'activity history: the super user opens it from the sidebar and reads the earlier role and permission changes as sentences', async () => {
+  await check(su.page, 'activity history: a system administrator opens it from the sidebar and reads the earlier role and permission changes as sentences', async () => {
     await gotoActivity(su.page); await waitRows(su.page);
     if (!/Activity history/.test(await su.page.locator('#view h1').innerText())) throw new Error('title');
     if (!/(Admin\s*\/\s*)?Activity history/.test((await su.page.locator('#crumbs').innerText()).replace(/\n/g, ' '))) throw new Error('breadcrumb: ' + await su.page.locator('#crumbs').innerText());
@@ -575,7 +571,7 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     await openFilters(su.page);
     await su.page.selectOption('#act-type', 'vehicles');
     await su.page.waitForFunction(() => { const r = [...document.querySelectorAll('.actrow')]; return r.length > 0 && r.every((x) => x.dataset.cat === 'vehicles'); });
-    const mv = rowsOf(su.page).filter({ hasText: /^.*Moved GEMA-\S+ from .+ to .+/s }).first();
+    const mv = rowsOf(su.page).filter({ hasText: /^.*Moved [A-Z]-\S+ from .+ to .+/s }).first();
     await mv.waitFor();
     const btn = mv.locator('.at-x');
     if ((await btn.getAttribute('aria-expanded')) !== 'false') throw new Error('should start collapsed');
@@ -637,8 +633,13 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     if ((await su.page.inputValue('#act-from')) !== '') throw new Error('Clear filters did not clear the date');
   }, tag);
   await check(su.page, 'activity history: failed and successful sign-ins, search, Load more, CSV export of the filtered view', async () => {
-    // 55 failed sign-ins from unknown addresses (the browser logs each 401 as a console error; that is expected)
-    await su.page.evaluate(async (tg) => { for (let i = 0; i < 55; i++) await fetch('/api/auth/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'gema-fleet' }, body: JSON.stringify({ agencyId: 'GEMA', email: `bad-${i}-${tg}@example.org`, password: 'not-a-real-password' }) }); }, tag);
+    // 55 failed sign-ins from unknown addresses (the browser logs each 401 as a console error; that is expected). The per-network sign-in
+    // limit (30 failures) would refuse the rest, so the failures are sent in batches of 20 and the limit is cleared after each batch.
+    const clearThrottle = () => { const r = sh('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', PERSIST, '--command', 'DELETE FROM auth_throttle', '--yes'], { stdio: 'pipe' }); if (r.status) throw new Error(r.stdout + r.stderr); };
+    for (const [from, to] of [[0, 20], [20, 40], [40, 55]]) {
+      await su.page.evaluate(async ([tg, a, b]) => { for (let i = a; i < b; i++) await fetch('/api/auth/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'gema-fleet' }, body: JSON.stringify({ agencyId: 'GEMA', email: `bad-${i}-${tg}@example.org`, password: 'not-a-real-password' }) }); }, [tag, from, to]);
+      clearThrottle();
+    }
     await su.page.reload(); await gotoActivity(su.page);
     await openFilters(su.page);
     await su.page.selectOption('#act-type', 'sign_ins');
@@ -676,7 +677,7 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
     await su.page.click('#vaAct');
     await su.page.waitForFunction(() => location.hash === '#activity');
     await su.page.waitForSelector('#actEntity');
-    if (!/Showing activity for GEMA-/.test(await su.page.locator('#actEntity').innerText())) throw new Error('chip: ' + await su.page.locator('#actEntity').innerText());
+    if (!/Showing activity for [A-Z]-\d/.test(await su.page.locator('#actEntity').innerText())) throw new Error('chip: ' + await su.page.locator('#actEntity').innerText());
     await shot(su.page, '18e-activity-for-unit'); await noOverflow(su.page);
     await su.page.click('#actEntityClear'); await su.page.waitForSelector('#actEntity', { state: 'detached' });
   }, tag);
@@ -702,240 +703,6 @@ async function managersFlow(browser, ctxOpts, tag, secrets) {
 }
 
 /** Fonts are self-hosted (the CSP allows 'self' only), so any request to another host is a fault. */
-/* ---------- bus checks: a crew member does the start-of-shift check on their phone; a fleet manager sees it and edits the requirements ---------- */
-async function busCheckFlow(browser, ctxOpts, tag, secrets, n) {
-  const mk = async (who) => {
-    const ctx = await newCtx(browser, ctxOpts); const page = await ctx.newPage(); page.setDefaultTimeout(10000);
-    const errs = []; page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); page.on('pageerror', (e) => errs.push('pageerror ' + e.message));
-    await login(page, secrets[who].email, secrets[who].pass); await page.waitForSelector('.urow', { timeout: 15000 });
-    return { ctx, page, errs };
-  };
-  const fm = await mk('fm'), crew = await mk('crew');
-  const shot = (pg, name) => pg.screenshot({ path: `${SHOTS}/${tag}-${name}.png` });
-  // a different HQ unit for each of the four runs, so earlier runs do not join this run's problems; chosen from what the crew member is offered
-  // (earlier checks move some units away from HQ)
-  let unitName = '';
-  const state = {};
-  await check(fm.page, 'bus checks: fleet manager starts from the standard list and edits a requirement', async () => {
-    if (!(await fm.page.locator('#nav a[data-r="buschecks"]').count())) throw new Error('no Bus checks in the fleet manager navigation');
-    await fm.page.goto(BASE + '/#buschecks'); await fm.page.waitForSelector('#bct-requirements');
-    await fm.page.click('#bct-requirements');
-    await fm.page.waitForSelector('#reqNew');
-    if (await fm.page.locator('#reqStd').count()) { await fm.page.click('#reqStd'); await fm.page.waitForSelector('.reqcard'); }
-    if (!(await fm.page.locator('.reqcard', { hasText: 'Standard ambulance' }).count())) throw new Error('standard list not shown');
-    await noOverflow(fm.page);
-    await fm.page.locator('.reqcard button[data-act="req-edit"]').first().click();
-    await fm.page.waitForSelector('#reqForm');
-    if ((await fm.page.locator('#reqForm .reitem').count()) < 70) throw new Error('too few items in the editor');
-    await fm.page.fill('#bre-s0-i0-note', 'Checked by ' + tag);
-    await fm.page.waitForTimeout(100);
-    await fm.page.locator('#bres-0').scrollIntoViewIfNeeded();
-    await shot(fm.page, '20-bus-check-requirements'); await noOverflow(fm.page);
-    await fm.page.click('#reqSave');
-    await fm.page.waitForSelector('.reqcard');
-    if (await fm.page.locator('#reqForm').count()) throw new Error('editor still open after saving');
-    const list = await fm.page.evaluate(async () => (await (await fetch('/api/sync?since=0', { credentials: 'same-origin' })).json()).data.busCheckLists[0]);
-    if (list.sections[0].items[0].note !== 'Checked by ' + tag) throw new Error('requirement was not saved');
-  }, tag);
-
-  await check(crew.page, 'bus checks: a crew member sees Bus check, not the reports', async () => {
-    if (!(await crew.page.locator('#nav a[data-r="buscheck"]').count())) throw new Error('no Bus check in the crew navigation');
-    if (await crew.page.locator('#nav a[data-r="buschecks"]').count()) throw new Error('crew sees Bus checks reports');
-    await crew.page.goto(BASE + '/#buschecks'); await crew.page.waitForTimeout(400);
-    if (await crew.page.locator('#bct-today, #bct-requirements').count()) throw new Error('crew reached the reports screen');
-    crew.errs.length = 0;
-    const st = await crew.page.evaluate(async () => [(await fetch('/api/bus-checks', { credentials: 'same-origin' })).status, (await fetch('/api/bus-checks/today', { credentials: 'same-origin' })).status]);
-    if (st.join() !== '403,403') throw new Error('report API statuses ' + st.join());
-    crew.errs.length = 0;
-  }, tag);
-
-  await check(crew.page, 'bus checks: crew does the full check (All OK per section, one Short, mileage and hours) and sends it', async () => {
-    const p = crew.page;
-    await p.goto(BASE + '/#buscheck'); await p.waitForSelector('#bc-unit');
-    // the list was made a moment ago in another browser; the page picks it up with its next sync (a reload only saves waiting for it)
-    await p.reload(); await p.waitForSelector('#bc-unit');
-    await shot(p, '20-bus-check-start'); await noOverflow(p);
-    const opts = await p.evaluate(() => [...document.querySelectorAll('#bc-unit option')].filter((o) => o.value).map((o) => ({ v: o.value, t: o.textContent })));
-    const pick = opts.find((o) => !USED_BC_UNITS.has(o.t.split(' ')[0]));
-    if (!pick) throw new Error('no unchecked unit left for this run; offered ' + opts.map((o) => o.t).join(' / '));
-    unitName = pick.t.split(' ')[0]; USED_BC_UNITS.add(unitName);
-    const val = pick.v; state.vid = val;
-    await p.selectOption('#bc-unit', val);
-    await p.waitForSelector('#bcList');
-    // nothing is reported short on this unit yet
-    await p.waitForSelector('#bcKnownNone');
-    if (!/Known shortages on this unit/.test(await p.locator('#bcKnown').innerText())) throw new Error('no Known shortages panel');
-    if (!/Standard ambulance/.test(await p.locator('#bcList').innerText())) throw new Error('list not shown');
-    if ((await p.inputValue('#bc-base')) === '') throw new Error('station not preselected');
-    if ((await p.inputValue('#bc-emt1')) === '') throw new Error('EMT 1 is not the signed-in person');
-    // a send with nothing filled in is refused with a clear message, and nothing is sent
-    await p.click('#bcSubmit'); await p.waitForFunction(() => /EMT 2/.test(document.querySelector('#bcErr')?.innerText || ''));
-    if (!/EMT 2/.test(await p.locator('#bcErr').innerText())) throw new Error('first problem should be EMT 2: ' + await p.locator('#bcErr').innerText());
-    await p.selectOption('#bc-emt2', '__other'); await p.fill('#bc-emt2-name', 'Partner Medic');
-    const cur = await p.locator('#view .panel', { hasText: 'Meter readings' }).first().locator('.ph .muted').innerText();
-    const m = /Current: ([\d,.]+) h, ([\d,.]+) km/.exec(cur);
-    if (!m) throw new Error('current readings not shown: ' + cur);
-    await p.fill('#bc-hours', String(Math.round(Number(m[1].replace(/,/g, ''))) + 1)); await p.fill('#bc-km', String(Math.round(Number(m[2].replace(/,/g, ''))) + 10));
-    // All OK in every section
-    const secIds = await p.$$eval('[data-act="bc-allok"]', (b) => b.map((x) => x.dataset.id));
-    if (secIds.length !== 8) throw new Error('expected 8 sections, got ' + secIds.length);
-    for (const id of secIds) { await p.click(`[id="bca-${id}"]`); await p.waitForTimeout(60); }
-    // the readings and dates are still empty: sending marks every one of them in red
-    const nInputs = await p.locator('input[data-bc="value"], input[data-bc="date"]').count();
-    await p.click('#bcSubmit'); await p.waitForFunction(() => /marked in red/.test(document.querySelector('#bcErr')?.innerText || ''));
-    await p.waitForFunction((n) => document.querySelectorAll('.bci.missing').length === n, nInputs);
-    if (await p.locator('#cfYes').count()) throw new Error('confirmation shown with items missing');
-    const vals = await p.locator('input[data-bc="value"]').all();
-    for (const el of vals) await el.fill('1500');
-    await vals[vals.length - 1].fill('800'); await vals[vals.length - 1].press('Tab'); // low oxygen: a shortage, still sendable
-    for (const el of await p.locator('input[data-bc="date"]').all()) await el.fill('2099-12-31');
-    await p.waitForFunction(() => !document.querySelector('.bci.missing'));
-    state.psi = await p.evaluate(() => [...document.querySelectorAll('input[data-bc="value"]')].pop().closest('li').querySelector('.bctxt').textContent);
-    // one Short, without saying how many
-    state.item = await p.evaluate(() => document.querySelector('[data-v="short"]').closest('li').querySelector('.bctxt').textContent);
-    await p.locator('[data-v="short"]').first().click();
-    await p.waitForSelector('input[data-bc="qty"]');
-    await p.waitForTimeout(100);
-    const prog = await p.locator('#bcProg').innerText();
-    if (!/^(\d+) of \1 answered$/.test(prog)) throw new Error('progress is ' + prog);
-    await p.waitForFunction(() => document.querySelector('#bcShort')?.innerText === '2 shortages', null, { timeout: 5000 }).catch(async () => { throw new Error('shortage counter is ' + await p.locator('#bcShort').innerText()); });
-    // a problem the crew reports themselves
-    await p.click('#bcAddProblem'); await p.fill('#bc-pt-0', 'Cracked mirror (' + tag + ')');
-    await p.waitForFunction((t) => document.querySelector('#bc-pt-0')?.value === t, 'Cracked mirror (' + tag + ')'); await p.evaluate(() => document.querySelector('[data-v="short"]').scrollIntoView({ block: 'center' }));
-    await shot(p, '20-bus-check-items'); await noOverflow(p);
-    // not ticked yet: refused
-    await p.click('#bcSubmit'); await p.waitForFunction(() => /Tick the box/.test(document.querySelector('#bcErr')?.innerText || ''));
-    if (!/Tick the box/.test(await p.locator('#bcErr').innerText())) throw new Error('attestation not required: ' + await p.locator('#bcErr').innerText());
-    await p.check('#bc-attest');
-    await p.evaluate(() => document.querySelector('#bcSubmit').scrollIntoView({ block: 'center' }));
-    await shot(p, '20-bus-check-submit'); await noOverflow(p);
-    await p.click('#bcSubmit'); await p.waitForSelector('#cfYes');
-    const conf = await p.locator('#confirmRoot').innerText();
-    for (const t of ['3 issues', 'Equipment shortage: ' + state.item + ' short (need', 'Equipment shortage: ' + state.psi + ' 800', 'Vehicle problem: Cracked mirror', 'Send with 3 issues', 'recorded for restocking', 'sent to maintenance as a vehicle problem']) if (!conf.includes(t)) throw new Error('confirmation lacks "' + t + '": ' + conf);
-    if (/as a problem/.test(conf)) throw new Error('old wording in the confirmation: ' + conf);
-    await shot(p, '20-bus-check-confirm');
-    await p.click('#cfYes'); await p.waitForSelector('#bcDone');
-    const done = await p.locator('#bcDone').innerText();
-    for (const t of ['2 shortages found', '2 new shortages recorded for restocking', '1 vehicle problem you reported sent to maintenance']) if (!done.includes(t)) throw new Error('done text lacks "' + t + '": ' + done);
-    // the unsent draft is gone
-    const left = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('gema-buscheck-draft')));
-    if (left.length) throw new Error('draft left behind: ' + left.join());
-    await noOverflow(p);
-  }, tag);
-
-  await check(crew.page, 'bus checks: starting another check on the same unit, the crew sees what is already reported short', async () => {
-    const p = crew.page;
-    await p.click('#bcAgain'); await p.waitForSelector('#bc-unit');
-    await p.selectOption('#bc-unit', state.vid); await p.waitForSelector('#bcList');
-    await p.waitForSelector('#bcKnownList');
-    const txt = await p.locator('#bcKnown').innerText();
-    for (const t of ['Known shortages on this unit', state.item, state.psi]) if (!txt.includes(t)) throw new Error('known shortages panel lacks "' + t + '": ' + txt);
-    await p.locator('#bcKnown').scrollIntoViewIfNeeded();
-    await shot(p, '20-bus-check-known-shortages'); await noOverflow(p);
-  }, tag);
-
-  await check(fm.page, 'bus checks: fleet manager sees the check in Today, Shortage report and History; the shortage is NOT a problem but the reported problem is', async () => {
-    const p = fm.page;
-    await p.goto(BASE + '/#buschecks'); await p.waitForSelector('#bct-today');
-    await p.click('#bct-today');
-    await p.waitForSelector('.bccell');
-    const row = p.locator('tr', { has: p.locator('th', { hasText: unitName }) });
-    // the tab reloads its numbers when opened; wait for the fresh ones
-    await row.locator('.bccell', { hasText: '2 short' }).first().waitFor({ timeout: 10000 }).catch(() => { throw new Error('no checked cell with 2 short for ' + unitName); });
-    if (!(await p.locator('#bcKpis').innerText()).includes('Checks done')) throw new Error('no counts');
-    await shot(p, '20-bus-checks-today'); await noOverflow(p);
-    await row.locator('.bccell').first().click();
-    await p.waitForSelector('#bcvNote');
-    const txt = await p.locator('#drawerRoot').innerText();
-    for (const t of ['Partner Medic', 'I verify that this unit', state.item, 'Cracked mirror (' + tag + ')', 'cannot be changed']) if (!txt.includes(t)) throw new Error('check view lacks: ' + t);
-    await p.locator('#drawerRoot #dBody').evaluate((e) => { e.scrollTop = 0; });
-    await shot(p, '20-bus-check-view'); await noOverflow(p);
-    await p.keyboard.press('Escape'); await p.waitForSelector('#drawerRoot .drawer', { state: 'detached' });
-    const tabNames = await p.locator('[role="tab"][id^="bct-"]').allInnerTexts();
-    if (tabNames.join('|') !== 'Today|Equipment|Shortage report|History|Requirements') throw new Error('tabs are ' + tabNames.join('|'));
-    await p.click('#bct-shortages'); await p.waitForSelector('#bcItems');
-    if (!(await p.locator('#bcItems', { hasText: state.item }).count())) throw new Error('item not in the shortages report');
-    await shot(p, '20-bus-checks-shortages'); await noOverflow(p);
-    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#bcExportS')]);
-    const csv = readFileSync(await dl.path(), 'utf8');
-    if (!csv.includes(state.item) || !csv.includes(unitName)) throw new Error('CSV lacks the shortage');
-    await p.click('#bct-history'); await p.waitForSelector('#bcHist');
-    if (!(await p.locator('#bcHist tr', { hasText: unitName }).count())) throw new Error('check not in history');
-    await p.locator('#bcHist tr', { hasText: unitName }).first().locator('button[data-act="bc-open"]').click();
-    await p.waitForSelector('#bcvNote'); await p.keyboard.press('Escape'); await p.waitForSelector('#drawerRoot .drawer', { state: 'detached' });
-    // the problems arrive with the next background sync (about every 20 s); a reload fetches them now
-    await p.goto(BASE + '/#issues'); await p.reload(); await p.waitForSelector('#view h1');
-    await p.waitForFunction((t) => document.querySelector('#view').innerText.includes(t), 'Cracked mirror (' + tag + ')');
-    const view = await p.locator('#view').innerText();
-    if (view.includes(state.item) || view.includes(state.psi) || /Bus check: /.test(view)) throw new Error('an equipment shortage is on the Problems page');
-    if (!(await p.locator('#view .badge', { hasText: 'Bus check' }).count())) throw new Error('no Bus check badge on the reported problem');
-    const cnt = await p.evaluate(async () => (await (await fetch('/api/sync?since=0', { credentials: 'same-origin' })).json()).data.issues.filter((i) => i.source === 'bus_check').length);
-    if (cnt) throw new Error('shortages are in the synced problems');
-  }, tag);
-
-  await check(fm.page, 'bus checks: the Equipment tab lists the shortages by base and unit, exports them, and Mark restocked closes one', async () => {
-    const p = fm.page;
-    await p.goto(BASE + '/#buschecks'); await p.waitForSelector('#bct-equipment'); await p.click('#bct-equipment');
-    await p.waitForSelector(`#equ-${state.vid}`);
-    const unitBox = p.locator(`#equ-${state.vid}`);
-    const txt = await unitBox.innerText();
-    for (const t of [unitName, state.item, state.psi, 'Reading 800', 'Mark all restocked']) if (!txt.includes(t)) throw new Error('Equipment tab lacks "' + t + '": ' + txt);
-    if (!(await p.locator('#eqBar select#eqf-base').count()) || !(await p.locator('#eqBar select#eqf-unit').count())) throw new Error('no base and unit filters');
-    // filter by this unit
-    await p.selectOption('#eqf-unit', state.vid);
-    await p.waitForFunction((n) => document.querySelectorAll('.equnit').length === 1 && document.querySelector('.equnit .ulink')?.textContent === n, unitName);
-    await p.selectOption('#eqf-unit', '');
-    await p.waitForSelector(`#equ-${state.vid}`);
-    await shot(p, '20-bus-checks-equipment'); await noOverflow(p);
-    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#bcExportE')]);
-    const csv = readFileSync(await dl.path(), 'utf8');
-    if (!csv.includes(state.item) || !csv.includes(unitName) || !csv.includes('What was found')) throw new Error('equipment CSV lacks the shortage');
-    // mark one restocked, with a note
-    await unitBox.locator('tr', { hasText: state.item }).locator('button[data-act="eq-restock"]').click();
-    await p.waitForSelector('#cfNote');
-    if (!/Mark this item restocked/.test(await p.locator('#confirmRoot').innerText())) throw new Error('confirm text: ' + await p.locator('#confirmRoot').innerText());
-    await p.fill('#cfNote', 'Restocked from stores (' + tag + ')');
-    await shot(p, '20-bus-checks-restock-confirm');
-    await p.click('#cfYes');
-    await p.waitForFunction((t) => !document.querySelector(`#equ-${t.v}`)?.innerText.includes(t.i), { v: state.vid, i: state.item }, { timeout: 10000 });
-    if (!(await p.locator(`#equ-${state.vid}`).innerText()).includes(state.psi)) throw new Error('the other shortage disappeared too');
-    // it is under Restocked recently, with the note
-    await p.click('#eqRecentBtn'); await p.waitForSelector('#eqRecentTable');
-    const rec = await p.locator('#eqRecentTable').innerText();
-    for (const t of [unitName, state.item, 'Restocked from stores (' + tag + ')']) if (!rec.includes(t)) throw new Error('Restocked recently lacks "' + t + '": ' + rec);
-    await noOverflow(p);
-  }, tag);
-
-  await check(fm.page, 'bus checks: the unit page has a Bus checks tab with the check', async () => {
-    const p = fm.page;
-    await p.goto(BASE + '/#buschecks'); await p.waitForSelector('#bct-today'); await p.click('#bct-today'); await p.waitForSelector('.bccell'); // the page remembers the last tab (Equipment)
-    await p.locator('tr', { has: p.locator('th', { hasText: unitName }) }).locator('button[data-act="open-vehicle"]').click();
-    await p.waitForSelector('#vt-buschecks'); await p.click('#vt-buschecks');
-    await p.waitForSelector('#bcuTable');
-    if (!(await p.locator('#bcuTable td .badge', { hasText: '2' }).count())) throw new Error('shortage count missing in the unit tab');
-    // the unit's open shortages (one was restocked in the Equipment tab): restock the other one from here
-    await p.waitForSelector('#vEquipTable');
-    const eqTxt = await p.locator('#vEquip').innerText();
-    if (!eqTxt.includes(state.psi) || eqTxt.includes(state.item)) throw new Error('unit shortages are wrong: ' + eqTxt);
-    await p.locator('#vEquip button[data-act="eq-restock"]').click();
-    await p.waitForSelector('#cfYes'); await p.click('#cfYes');
-    await p.waitForFunction(() => /Nothing is reported short/.test(document.querySelector('#vEquip')?.innerText || ''));
-  }, tag);
-
-  await check(crew.page, 'bus checks: once everything is restocked the crew sees nothing known on the unit', async () => {
-    const p = crew.page;
-    await p.reload(); await p.waitForSelector('#bc-unit');
-    await p.selectOption('#bc-unit', state.vid); await p.waitForSelector('#bcList');
-    await p.waitForSelector('#bcKnownNone');
-  }, tag);
-
-  await check(crew.page, 'bus checks: crew and manager have no console errors', async () => {
-    const bad = [...crew.errs, ...fm.errs];
-    if (bad.length) throw new Error(bad.slice(0, 3).join(' | '));
-  }, tag);
-  await crew.ctx.close(); await fm.ctx.close();
-}
-
 /** The demo: "Try the demo", every person in the top-right menu, a change, the refusals, and not one request to the real API once it has started. */
 async function demoFlow(browser, ctxOpts, tag) {
   const ctx = await newCtx(browser, ctxOpts); const page = await ctx.newPage(); page.setDefaultTimeout(15000);
@@ -957,7 +724,7 @@ async function demoFlow(browser, ctxOpts, tag) {
     await page.waitForSelector('#demoPerson');
     await page.waitForSelector('#demoBanner');
     if ((await page.$eval('#demoPerson', (s) => s.value)) !== 'demo-fleet-manager') throw new Error('did not start as the fleet manager');
-    if (!(await page.$eval('#view', (v) => v.textContent)).includes('GEMA-01')) throw new Error('sample fleet not shown');
+    if (!(await page.$eval('#view', (v) => v.textContent)).includes('A-01')) throw new Error('sample fleet not shown');
     await noOverflow(page);
     await shot('30-demo-board');
   }, tag);
@@ -1219,8 +986,8 @@ async function emailFlow(browser, cfg, secrets) {
 }
 
 /**
- * Several agencies on one site (screenshots 19-*): the super user adds an agency from Admin > Agencies; its administrator signs in with the new
- * Agency ID and sees an empty fleet, not GEMA's; a wrong Agency ID is refused; the super user opens the agency (banner) and comes back.
+ * Several agencies on one site (screenshots 19-*): a system administrator of the home agency adds an agency from Admin > Agencies; its administrator signs in with the new
+ * Agency ID and sees an empty fleet, not GEMA's; a wrong Agency ID is refused; they open the agency (banner) and come back.
  * The e2e database is shared by the four screen configurations, so each one adds its own agency.
  */
 async function agenciesFlow(browser, ctxOpts, tag, secrets) {
@@ -1238,7 +1005,7 @@ async function agenciesFlow(browser, ctxOpts, tag, secrets) {
     await su.page.goto(BASE + '/'); await su.page.waitForSelector('#lg-agency');
     const order = await su.page.evaluate(() => { const a = document.getElementById('lg-agency'), e = document.getElementById('lg-email'); return { before: !!(a.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING), ph: a.placeholder, label: a.closest('label').innerText.trim(), text: document.body.innerText, h1: document.querySelector('#view h1').innerText, title: document.title }; });
     if (!order.before) throw new Error('Agency ID is not above Email');
-    if (order.ph !== 'GEMA' || order.label !== 'Agency ID') throw new Error('label/placeholder: ' + order.label + ' / ' + order.ph);
+    if (order.ph !== 'e.g. CITY-EMS' || order.label !== 'Agency ID') throw new Error('label/placeholder: ' + order.label + ' / ' + order.ph);
     if (/GEMA|Guyana/i.test(order.text) || /GEMA|Guyana/i.test(order.title)) throw new Error('GEMA wording on the login page');
     if (order.h1 !== 'Fleet maintenance') throw new Error('heading ' + order.h1);
     await shot(su.page, '19-login-agency'); await noOverflow(su.page);
@@ -1322,7 +1089,7 @@ async function agenciesFlow(browser, ctxOpts, tag, secrets) {
     await su.page.click(`#oa-${code}`);
     await su.page.waitForSelector('#agencyBanner');
     const b = await su.page.innerText('#agencyBanner');
-    if (!b.includes(`Viewing ${name} (${code}) as the super user`) || !b.includes('Back to GEMA')) throw new Error('banner: ' + b);
+    if (!b.includes(`Viewing ${name} (${code}) as a site administrator`) || !b.includes('Back to GEMA')) throw new Error('banner: ' + b);
     await su.page.waitForSelector('#view .empty');
     if ((await su.page.innerText('body')).includes(gemaUnit)) throw new Error('GEMA unit visible inside the other agency');
     if ((await su.page.evaluate(() => document.getElementById('brandName').textContent)) !== name) throw new Error('sidebar title did not switch');
@@ -1385,7 +1152,6 @@ async function agenciesFlow(browser, ctxOpts, tag, secrets) {
     await ctx.close();
     await managersFlow(browser, ctxOpts, tag, secrets);
     await agenciesFlow(browser, ctxOpts, tag, secrets);
-    await busCheckFlow(browser, ctxOpts, tag, secrets, configs.findIndex((c) => c.tag === tag));
     await roleFlow(browser, ctxOpts, tag, 'crew', secrets, 'crew');
     await roleFlow(browser, ctxOpts, tag, 'disp', secrets, 'dispatcher');
     await roleFlow(browser, ctxOpts, tag, 'mech', secrets, 'mechanic');

@@ -4,24 +4,24 @@
  */
 import { z } from 'zod';
 import type { Env } from './env';
+import { uploadsAllowed } from './env';
 import { Tx, SEQ, all, first, b2i, agencyRow, inAgency } from './db';
 import { bad, forbidden, notFound, conflict, uid, zId, zDate, zText, parse } from './http';
 import { loadDoc } from './docs';
 import { canOnVehicle, canWorkWO, can, cleanRolePerms, type Actor, type RolePerms } from '../shared/perm';
 import { CURRENCY_CODES, DEFAULT_CURRENCY, type CurrencyCode } from '../shared/constants';
-import { DEFAULT_SHIFTS, parseShiftTimes } from '../shared/buscheck';
 import { checkReading, gyDate, pmTaskStatus, woTotal, needsApproval, weightedAvgCost } from '../shared/pure';
 import { HOLD, REPAIR_CODES, WO_TYPES, PRIO, STATUS, isAvail, isOos, LINE_KINDS } from '../shared/constants';
 
 /* ---------- settings ---------- */
-export const DEFAULT_SETTINGS = { currency: DEFAULT_CURRENCY as CurrencyCode, busCheckShifts: DEFAULT_SHIFTS, approvalThresholdGYD: 150000, dueSoonHours: 25, dueSoonDays: 14, comebackDays: 30, dueSoonKm: 1000, features: { uploads: false }, rolePerms: {} as RolePerms };
+export const DEFAULT_SETTINGS = { currency: DEFAULT_CURRENCY as CurrencyCode, approvalThresholdGYD: 150000, dueSoonHours: 25, dueSoonDays: 14, comebackDays: 30, dueSoonKm: 1000, features: { uploads: false }, rolePerms: {} as RolePerms };
 /** The agency's settings record. There is one row per agency and its id is the agency code. */
 export async function getSettings(db: D1Database, agency: string) {
   const r = await first<any>(db, 'SELECT data FROM settings WHERE id = ? AND agency_id = ?', agency, agency);
   let d = {};
   try { d = r ? JSON.parse(r.data) : {}; } catch { /* ignore */ }
   const s = { ...DEFAULT_SETTINGS, ...d } as typeof DEFAULT_SETTINGS;
-  // Site-wide features live under `features` and are changed only by the super user. A missing or odd value always means OFF.
+  // Site-wide features live under `features` and are changed only by site administrators. A missing or odd value always means OFF.
   s.features = { uploads: (s.features as any)?.uploads === true };
   // Role-level permission changes live under `rolePerms` and are written only by src/worker/roles.ts.
   s.rolePerms = cleanRolePerms((s as any).rolePerms);
@@ -68,7 +68,7 @@ export async function changeStatus(env: Env, actor: Actor, vehicleId: string, bo
 }
 
 /* ---------- meter readings ---------- */
-/** The limits on a meter reading. Impossible values (negative, absurdly large) are refused here; suspicious ones are flagged by addReading. Bus checks use the same pieces. */
+/** The limits on a meter reading. Impossible values (negative, absurdly large) are refused here; suspicious ones are flagged by addReading. */
 export const readingFields = { hours: z.number().finite().min(0).max(10_000_000), km: z.number().finite().min(0).max(100_000_000) };
 const readingIn = z.object({ hours: readingFields.hours, km: readingFields.km.nullish(), accept: z.boolean().optional(), source: z.enum(['manual', 'inspection']).optional() });
 
@@ -610,16 +610,10 @@ const settingsIn = z.object({
   currency: z.enum(CURRENCY_CODES).optional(),
   approvalThresholdGYD: z.number().finite().min(0).max(1e12), dueSoonHours: z.number().finite().min(0).max(1e6), dueSoonDays: z.number().finite().min(0).max(1e5),
   comebackDays: z.number().finite().min(0).max(1e5),
-  busCheckShifts: z.string().max(100).optional(),
 });
 export async function saveSettings(env: Env, actor: Actor, body: unknown) {
   if (!can(actor, 'setup')) throw forbidden();
   const i = parse(settingsIn, body);
-  if (i.busCheckShifts !== undefined) {
-    const sh = parseShiftTimes(i.busCheckShifts);
-    if (!sh.ok) throw bad(sh.error);
-    i.busCheckShifts = sh.text; // stored tidy: "07:00, 19:00"
-  }
   const old = await first<any>(env.DB, 'SELECT data, sample FROM settings WHERE id = ? AND agency_id = ?', actor.agencyId, actor.agencyId);
   let merged: any = i;
   try { merged = { ...(old ? JSON.parse(old.data) : {}), ...i }; } catch { /* ignore */ }
@@ -634,11 +628,15 @@ export async function saveSettings(env: Env, actor: Actor, body: unknown) {
   return { ok: true };
 }
 
-/** Site-wide switches. Super user only (set in code: SUPERUSER_EMAILS). The ordinary settings save above never touches `features` (or `rolePerms`, see roles.ts). */
+/**
+ * Feature switches. Site administrators only (system administrators of the home agency). The ordinary settings save above never touches
+ * `features` (or `rolePerms`, see roles.ts). Uploads can only be turned on where the deploy settings allow it (UPLOADS_ALLOWED).
+ */
 const featuresIn = z.object({ uploads: z.boolean() });
 export async function saveFeatures(env: Env, actor: Actor, body: unknown) {
-  if (!actor.isSuper) throw forbidden('Only the super user can change features.');
+  if (!actor.isSiteAdmin) throw forbidden('Only a system administrator of the home agency can change features.');
   const i = parse(featuresIn, body);
+  if (i.uploads && !uploadsAllowed(env)) throw bad('Photo and PDF uploads are locked off on this site. To allow them, set UPLOADS_ALLOWED to "true" in wrangler.jsonc and deploy.', 'uploads_locked');
   const old = await first<any>(env.DB, 'SELECT data FROM settings WHERE id = ? AND agency_id = ?', actor.agencyId, actor.agencyId);
   let cur: any = {};
   try { cur = old ? JSON.parse(old.data) : {}; } catch { /* ignore */ }
@@ -684,7 +682,7 @@ export async function removeSample(env: Env, actor: Actor) {
     total += cnt?.n || 0;
     tx.run(`INSERT OR REPLACE INTO tombstones (coll, id, seq, agency_id) SELECT '${coll}', id, ${SEQ}, ? FROM ${table} WHERE ${cond}`, ag, ...ps);
   }
-  // Submitted bus checks of a sample unit go with it (they are not synced, so there is no tombstone to write).
+  // Bus checks of a sample unit (from the removed bus check feature) go with it (they are not synced, so there is no tombstone to write).
   tx.run('DELETE FROM bus_checks WHERE agency_id = ? AND vehicle_id IN (SELECT id FROM vehicles WHERE agency_id = ? AND sample = 1)', ag, ag);
   tx.run(`DELETE FROM attachments WHERE agency_id = ? AND id IN (${atts.map(() => '?').join(',') || "''"})`, ag, ...atts.map((a) => a.id));
   for (const [, table] of REMOVE) { const [cond, ps] = w(table); tx.run(`DELETE FROM ${table} WHERE ${cond}`, ...ps); }

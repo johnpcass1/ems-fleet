@@ -34,7 +34,7 @@ export function showForgot() {
   document.body.classList.add('loggedout');
   $('#view').innerHTML = `<div class="loginwrap">${brandHtml()}<div class="panel"><div class="pb"><h1>Reset your password</h1><p class="muted small">Enter your Agency ID and email address and we will send you a link to choose a new password.</p>
     <form id="forgotForm" novalidate>
-      <label class="f"><span class="l">Agency ID</span><input id="fg-agency" type="text" placeholder="GEMA" value="${esc(lastAgency())}" autocomplete="organization" required autocapitalize="characters" spellcheck="false" maxlength="40"></label>
+      <label class="f"><span class="l">Agency ID</span><input id="fg-agency" type="text" placeholder="e.g. CITY-EMS" value="${esc(lastAgency())}" autocomplete="organization" required autocapitalize="characters" spellcheck="false" maxlength="40"></label>
       <label class="f"><span class="l">Email</span><input id="fg-email" type="email" autocomplete="username" required autocapitalize="off" spellcheck="false"></label>
       <div id="fg-err" class="warnbox bad" role="alert" hidden></div>
       <button class="btn primary block" type="submit" id="fg-submit">Send reset link</button>

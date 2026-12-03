@@ -2,7 +2,7 @@
  * Creates the first system administrator (or another one later).
  *   npm run create-admin -- --email you@example.org --name "Your Name" [--agency CODE] [--remote] [--env staging]
  * --agency is the Agency ID the person belongs to (default GEMA). The agency must already exist (GEMA always does; add others from the
- * Agencies screen). An email listed in SUPERUSER_EMAILS can only be created in the home agency (SUPERUSER_AGENCY).
+ * Agencies screen). A system administrator in the home agency (HOME_AGENCY in wrangler.jsonc) also manages agencies, backups and features.
  * Three ways to give them access:
  *   (default)           a temporary password is printed once; they must choose their own at first login.
  *   --password-prompt   you type the password at a hidden prompt (it never appears on the command line or in shell history);
@@ -34,18 +34,6 @@ const iterations = Number(process.env.PBKDF2_ITERATIONS) || DEFAULT_ITERATIONS;
 const L = sqlLiteral;
 const now = new Date().toISOString();
 const id = 'u_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-
-/** A variable from wrangler.jsonc (the staging block for --env staging), or undefined. */
-function wranglerVar(name: string): string | undefined {
-  const m = [...readFileSync('wrangler.jsonc', 'utf8').matchAll(new RegExp(`"${name}":\\s*"([^"]*)"`, 'g'))].map((x) => x[1]);
-  return t.env === 'staging' ? m[1] ?? m[0] : m[0];
-}
-{
-  // SUPERUSER_EMAILS is a Cloudflare secret, so the script can't read it: pass it in the environment (SUPERUSER_EMAILS=... npm run create-admin ...) for this check.
-  const supers = (process.env.SUPERUSER_EMAILS ?? wranglerVar('SUPERUSER_EMAILS') ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const home = (wranglerVar('SUPERUSER_AGENCY') ?? 'GEMA').trim().toUpperCase() || 'GEMA';
-  if (supers.includes(email) && agency !== home) { console.error(`${email} is a super user address, so it can only be created in the home agency (${home}).`); process.exit(1); }
-}
 
 /** Where the invite link points: --app-url, else APP_URL from wrangler.jsonc (staging block for --env staging), else the local dev address. */
 function appUrl(): string {

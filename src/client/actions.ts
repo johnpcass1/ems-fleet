@@ -53,7 +53,7 @@ export const setUserActive = (id: string, active: boolean) => api('POST', `/user
 export const listBackups = () => api<{ backups: any[] }>('GET', '/admin/backups');
 export const backupStep = (force: boolean) => api<{ status: string; step?: number; of?: number }>('POST', '/admin/backups/step', { force });
 
-/* agencies (super user only) */
+/* agencies (system administrators of the home agency only) */
 export interface AgencyRow { id: string; name: string; active: boolean; isHome: boolean; users: number; vehicles: number; createdAt: string }
 export const listAgencies = () => api<{ agencies: AgencyRow[]; homeAgency: string }>('GET', '/agencies');
 export const createAgency = (o: { code: string; name: string; currency?: string; admin: { name: string; email: string; password: string } }) => api<{ id: string }>('POST', '/agencies', o);

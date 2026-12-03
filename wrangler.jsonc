@@ -23,7 +23,7 @@
     { "binding": "FILES", "bucket_name": "gema-fleet-files" }
   ],
   "triggers": {
-    // Backup steps run every 2 minutes during the 07:00 UTC hour (03:00 in Guyana).
+    // Backup steps run every 2 minutes during the 07:00 UTC hour (03:00 in Guyana). Change the hour to suit your time zone.
     // Each run does a small piece of work, so it fits the free plan's 10 ms CPU limit.
     "crons": ["*/2 7 * * *"]
   },
@@ -31,10 +31,11 @@
     "APP_URL": "https://gema-fleet.example.workers.dev",
     "MAIL_FROM": "GEMA Fleet <no-reply@example.org>",
     "PBKDF2_ITERATIONS": "20000",
-    // Super user(s): NOT set here. SUPERUSER_EMAILS (comma-separated emails) is a Cloudflare secret, so the address stays out of the code
-    // (see docs/HANDOVER.md). If the secret is not set, nobody is a super user.
-    // The home agency: a super user's email only counts as super on an account in this agency, and only this agency can hold such an email.
-    "SUPERUSER_AGENCY": "GEMA"
+    // The home agency: its system administrators also manage agencies, backups and features for the whole site (see docs/HANDOVER.md).
+    "HOME_AGENCY": "GEMA",
+    // "true" lets a home-agency system administrator turn photo and PDF uploads on (Setup > Features), which stores files in R2.
+    // Anything else keeps uploads off for everyone, so nothing is ever stored in R2.
+    "UPLOADS_ALLOWED": "false"
   },
   "observability": { "enabled": true },
   "env": {
@@ -63,7 +64,8 @@
         "APP_URL": "https://gema-fleet-staging.example.workers.dev",
         "MAIL_FROM": "GEMA Fleet <no-reply@example.org>",
         "PBKDF2_ITERATIONS": "20000",
-        "SUPERUSER_AGENCY": "GEMA"
+        "HOME_AGENCY": "GEMA",
+        "UPLOADS_ALLOWED": "false"
       }
     }
   }

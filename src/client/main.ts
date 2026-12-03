@@ -20,9 +20,7 @@ import { resetAgenciesCache } from './agencies-ui';
 import { setProgressHook } from './files';
 import { refreshAtt } from './views-b';
 import { resetActivity } from './activity-ui';
-import { resetBusCheck } from './buscheck-ui';
-import { resetBusChecks } from './buschecks-ui';
-import { isDemo, startDemo, switchDemoPerson, exitDemo, demoFailed } from './demo';
+import { isDemo, startDemo, switchDemoPerson, exitDemo, demoFailed, DEMO_ONLY } from './demo';
 
 let started = false;
 let linkToken = '';
@@ -34,8 +32,6 @@ function clearData() {
   resetUsersCache();
   resetAgenciesCache();
   resetActivity();
-  resetBusCheck();
-  resetBusChecks();
   closeDrawer();
 }
 function toLogin(message = '') {
@@ -46,7 +42,7 @@ function toLogin(message = '') {
   clearChrome();
   showLogin(message);
 }
-/** The super user opened another agency or came back: forget everything cached for the old one and load the new one from scratch. */
+/** A site administrator opened another agency or came back: forget everything cached for the old one and load the new one from scratch. */
 hooks.agencySwitched = async (hash = '#board') => {
   clearData();
   if (!S.me) return;
@@ -86,6 +82,7 @@ document.addEventListener('submit', async (e) => {
       rememberAgency(agencyId);
       S.me = r.user;
       S.emailEnabled = !!r.emailEnabled;
+      S.uploadsAllowed = !!r.uploadsAllowed;
       if (S.me!.mustChangePassword) showForcedChange(); else await startApp();
     } catch (ex: any) {
       err.textContent = ex.message || 'Could not log in.';
@@ -121,6 +118,7 @@ document.addEventListener('submit', async (e) => {
       linkToken = '';
       S.me = r.user;
       S.emailEnabled = !!r.emailEnabled;
+      S.uploadsAllowed = !!r.uploadsAllowed;
       history.replaceState(null, '', '/');
       if (S.me?.agency) rememberAgency(S.me.agency.id);
       await startApp();
@@ -175,17 +173,22 @@ acts['logout'] = async () => {
 };
 
 /* ---------- demo (see demo.ts) ---------- */
+/** Start the demo and open the status board as the first demo person. */
+async function enterDemo() {
+  await startDemo();
+  const r = await api('GET', '/auth/session');
+  S.me = r.user;
+  S.emailEnabled = false;
+  S.uploadsAllowed = false;
+  location.hash = '#board';
+  await startApp();
+  toast(`Demo started. You are ${S.me!.name}.`);
+}
 acts['demo-start'] = async (el: HTMLButtonElement) => {
   el.disabled = true;
   el.textContent = 'Starting the demo...';
   try {
-    await startDemo();
-    const r = await api('GET', '/auth/session');
-    S.me = r.user;
-    S.emailEnabled = false;
-    location.hash = '#board';
-    await startApp();
-    toast(`Demo started. You are ${S.me!.name}.`);
+    await enterDemo();
   } catch (e) {
     demoFailed(e);
     el.disabled = false;
@@ -243,10 +246,17 @@ async function boot() {
   wireEvents();
   setRouteGetter(route);
   setProgressHook(refreshAtt);
+  if (DEMO_ONLY) {
+    // the demo-only site has no server: open the demo straight away
+    $('#view').innerHTML = '<p class="muted">Starting the demo...</p>';
+    try { await enterDemo(); } catch (e) { $('#view').innerHTML = '<div class="warnbox bad" role="alert">The demo could not start in this browser. Try reloading the page, or another browser.</div>'; console.error(e); }
+    return;
+  }
   if (location.pathname.replace(/\/+$/, '') === '/set-password') { await bootSetPassword(); return; }
   try {
     const r = await api('GET', '/auth/session', undefined, { quiet: true });
     S.emailEnabled = !!r.emailEnabled;
+    S.uploadsAllowed = !!r.uploadsAllowed;
     if (!r.user) { showLogin(); return; }
     S.me = r.user;
     if (S.me!.mustChangePassword) showForcedChange(); else await startApp();

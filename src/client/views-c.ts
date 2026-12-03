@@ -104,7 +104,7 @@ VIEWS.reports=function(){
 
 /* ---- setup ---- */
 VIEWS.setup=function(){
-  const S=settings(),m=can('setup'),su=!!(APP.me&&APP.me.isSuperuser);
+  const S=settings(),m=can('setup'),su=!!(APP.me&&APP.me.isSiteAdmin);
   const rd=m?'':'disabled';
   return `${pageHead('Setup',{sub:m?'':'Only a fleet manager can change setup. You are viewing it read-only.'})}
   <div class="panel"><div class="ph"><h2>Bases</h2>${m?'<button class="btn sm" data-act="add-base" id="addBase">'+icon('plus')+'Add base</button>':''}</div>
@@ -118,13 +118,13 @@ VIEWS.setup=function(){
     ${field('Currency',selHtml('st-cur',CURRENCIES.map(c=>[c.code,`${c.label} (${c.symbol})`]),S.currency||'GYD',rd),'Changes the money symbol everywhere for this agency. Amounts already entered are not converted.')}
     ${field(`Approval threshold (${cur().symbol})`,inp('st-thr',S.approvalThresholdGYD,'number',`min="0" step="${moneyStep()}" ${rd}`),'Work orders at or above this need fleet manager approval.')}
     ${field('Due soon window, hours',inp('st-h',S.dueSoonHours,'number',`min="0" ${rd}`))}${field('Due soon window, days',inp('st-d',S.dueSoonDays,'number',`min="0" ${rd}`))}
-    ${field('Comeback window, days',inp('st-cb',S.comebackDays,'number',`min="0" ${rd}`),'A repeat repair of the same system within this many days is a comeback.')}
-    ${field('Bus check shift start times',inp('st-shifts',S.busCheckShifts||'07:00, 19:00','text',`maxlength="100" ${rd}`),'Guyana time, 24-hour, separated by commas, at least 2 hours apart. A bus check counts for the shift it is sent in (or up to 1 hour before it starts).')}</div>
+    ${field('Comeback window, days',inp('st-cb',S.comebackDays,'number',`min="0" ${rd}`),'A repeat repair of the same system within this many days is a comeback.')}</div>
     ${m?'<button class="btn primary" type="submit" id="st-save">Save settings</button>':''}</form></div>
-  ${su?`<div class="panel" id="featuresPanel"><div class="ph"><h2>Features</h2><span class="badge">Super user</span></div><form data-form="features" id="featuresForm" class="pb" novalidate>
-    <p class="small muted" style="margin-top:0">Site-wide switches. Only the super user sees this panel; fleet managers and system administrators cannot change it.</p>
-    <label class="chk" for="ft-uploads"><input type="checkbox" id="ft-uploads" name="ft-uploads" ${featureUploads()?'checked':''}><span><b>Photo and PDF uploads</b><br><span class="hint">When off, upload buttons stay visible but disabled, and people see that uploads are turned off for now.</span></span></label>
-    <div class="row" style="margin-top:12px"><button class="btn primary" type="submit" id="ft-save">Save features</button></div></form></div>`:''}
+  ${su?`<div class="panel" id="featuresPanel"><div class="ph"><h2>Features</h2><span class="badge">Home agency administrators</span></div><form data-form="features" id="featuresForm" class="pb" novalidate>
+    <p class="small muted" style="margin-top:0">Only system administrators of the home agency see this panel.</p>
+    ${APP.uploadsAllowed?'':'<div class="warnbox" id="ft-locked">Photo and PDF uploads are locked off on this site, so files are never stored. To allow them, set <code>UPLOADS_ALLOWED</code> to <code>"true"</code> in <code>wrangler.jsonc</code> and deploy.</div>'}
+    <label class="chk" for="ft-uploads"><input type="checkbox" id="ft-uploads" name="ft-uploads" ${featureUploads()?'checked':''} ${APP.uploadsAllowed?'':'disabled'}><span><b>Photo and PDF uploads</b><br><span class="hint">When off, upload buttons stay visible but disabled, and people see that uploads are turned off for now.</span></span></label>
+    ${APP.uploadsAllowed?'<div class="row" style="margin-top:12px"><button class="btn primary" type="submit" id="ft-save">Save features</button></div>':''}</form></div>`:''}
   <div class="panel"><div class="ph"><h2>Sample data</h2></div><div class="pb"><p class="small muted">Demo records, if any were loaded when the app was set up, are marked as sample data and can be removed in one step. Records you add yourself are never touched.</p>
   ${m?`<div class="row"><button class="btn danger" data-act="remove-sample" id="removeSample" ${hasSample()?'':'disabled'}>Remove sample data</button></div>`:'<p class="small muted">Fleet managers can remove sample data.</p>'}
   ${hasSample()?'<p class="small" style="margin:8px 0 0"><span class="badge">Sample data</span> is present.</p>':''}</div></div>`;
