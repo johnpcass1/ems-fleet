@@ -540,6 +540,7 @@ describe('currency per agency', () => {
     expect(await row("SELECT id FROM agencies WHERE id = 'XX'")).toBeFalsy();
   });
   it('switching to USD affects only that agency, keeps cents on part costs, and shows $ in its activity export', async () => {
+    must(await api('PUT', '/api/settings', { cookie: gAdmin, body: settingsBody({ currency: 'GYD' }) }), 'g gyd'); // the sample fleet is in US dollars
     must(await api('PUT', '/api/settings', { cookie: bAdmin, body: settingsBody({ currency: 'USD' }) }), 'b usd');
     expect((await syncAll(bAdmin)).data.settings[0].currency).toBe('USD');
     expect((await syncAll(gAdmin)).data.settings[0].currency ?? 'GYD').toBe('GYD');
@@ -552,6 +553,7 @@ describe('currency per agency', () => {
     expect((await api('PUT', '/api/settings', { cookie: bAdmin, body: settingsBody({ currency: 'DOGE' }) })).status).toBe(400);
   });
   it('the Guyana dollar still rounds part costs to whole dollars', async () => {
+    must(await api('PUT', '/api/settings', { cookie: gAdmin, body: settingsBody({ currency: 'GYD' }) }), 'g gyd');
     const p = must(await post(gAdmin, '/api/parts', { number: 'ZZG-CUR', description: 'G part', onHand: 1, reorderPoint: 0, unitCost: 100 }), 'g part').id;
     must(await post(gAdmin, `/api/parts/${p}/receive`, { qty: 2, cost: 101 }), 'g receive');
     expect((await row('SELECT unit_cost AS c FROM parts WHERE id = ?', p)).c).toBe(101); // (100 + 202) / 3 = 100.67 -> 101

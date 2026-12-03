@@ -264,7 +264,7 @@ describe('CSV export', () => {
     expect(text.startsWith('﻿When (Guyana time),Person,Email,Role,Type,What happened')).toBe(true);
     const lines = text.trim().split('\r\n');
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toMatch(/Fran Manager,.*,Fleet manager,Vehicles,Moved GEMA-\d+ from .* to Linden,vehicle\.move,vehicle,v-02/);
+    expect(lines[1]).toMatch(/Fran Manager,.*,Fleet manager,Vehicles,Moved [A-Z]-\d+ from .* to Queens,vehicle\.move,vehicle,v-02/);
     expect(r.headers.get('x-activity-rows')).toBe('1');
     expect(r.headers.get('x-activity-truncated')).toBe('0');
     const all = (await csv(sup)).text;

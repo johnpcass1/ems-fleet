@@ -33,7 +33,7 @@ describe('nightly backup', () => {
     expect(json.tables.vehicles).toHaveLength(20);
     expect(json.tables.work_orders).toHaveLength(15);
     expect(json.tables.work_order_lines.length).toBeGreaterThan(20);
-    expect(json.tables.vehicle_pm).toHaveLength(239);
+    expect(json.tables.vehicle_pm).toHaveLength(235); // 16 ambulances x 12 tasks (one never done) + 4 other units x 11
     expect(json.tables.vehicles[0].unit).toBeTruthy();
     expect(json.tables.counter[0].v).toBeGreaterThan(0);
     // working files are cleaned up
