@@ -1,11 +1,11 @@
 /**
  * Activity history (read side of audit_log): filters, newest-first cursor paging, actor names resolved from the users table, CSV export.
- * Who may call it is decided in index.ts (super user or system administrator). Nothing here writes.
+ * Who may call it is decided in index.ts (system administrators). Nothing here writes.
  */
 import { getSettings } from './rules';
 import { z } from 'zod';
 import type { Env } from './env';
-import { isSuperuserAccount } from './env';
+import { isSiteAdminAccount } from './env';
 import { all } from './db';
 import { bad, zDate } from './http';
 import { ACTIVITY_CSV_HEADER, CATEGORY_KEYS, NO_LOOKUP, activityCsvRow, categoryOf, gyDayEndISO, gyDayStartISO, rulesFor, sanitizeAudit, type Lookup } from '../shared/activity';
@@ -56,7 +56,7 @@ function whereFor(sp: URLSearchParams) {
 const SELECT = `SELECT a.id, a.at, a.user_id, a.user_email, a.action, a.entity_type, a.entity_id, a.before_json, a.after_json,
   u.name AS u_name, u.email AS u_email, u.role AS u_role, u.active AS u_active, u.agency_id AS u_agency
   FROM audit_log a LEFT JOIN users u ON u.id = a.user_id`;
-// The person is looked up by id only: the rows are already limited to one agency, and the only outsider who can appear in them is the super user viewing it.
+// The person is looked up by id only: the rows are already limited to one agency, and the only outsider who can appear in them is a site administrator viewing it.
 const JOIN_ITEMS = " LEFT JOIN vehicles v ON a.entity_type = 'vehicle' AND v.id = a.entity_id AND v.agency_id = a.agency_id LEFT JOIN work_orders wo ON a.entity_type = 'work_order' AND wo.id = a.entity_id AND wo.agency_id = a.agency_id";
 
 const parseJson = (s: string | null) => { if (!s) return null; try { return sanitizeAudit(JSON.parse(s)); } catch { return null; } };
@@ -64,11 +64,11 @@ const parseJson = (s: string | null) => { if (!s) return null; try { return sani
 export interface ActivityRow {
   id: number; at: string; action: string; category: string; entityType: string; entityId: string | null;
   before: any; after: any; email: string | null;
-  actor: { id: string; name: string | null; email: string | null; role: string | null; active: boolean; isSuper: boolean } | null;
+  actor: { id: string; name: string | null; email: string | null; role: string | null; active: boolean; isSiteAdmin: boolean } | null;
 }
 function shape(env: Env, r: any): ActivityRow {
   // The CURRENT name (people get renamed or deactivated); if the account is gone, the stored id.
-  const actor = r.user_id ? { id: r.user_id, name: r.u_name ?? r.user_id, email: r.u_email ?? r.user_email ?? null, role: r.u_role ?? null, active: r.u_active == null ? false : !!r.u_active, isSuper: isSuperuserAccount(env, r.u_email, r.u_agency) } : null;
+  const actor = r.user_id ? { id: r.user_id, name: r.u_name ?? r.user_id, email: r.u_email ?? r.user_email ?? null, role: r.u_role ?? null, active: r.u_active == null ? false : !!r.u_active, isSiteAdmin: isSiteAdminAccount(env, r.u_role, r.u_agency) } : null;
   return { id: r.id, at: r.at, action: r.action, category: categoryOf(r.action, r.entity_type), entityType: r.entity_type, entityId: r.entity_id, before: parseJson(r.before_json), after: parseJson(r.after_json), email: r.user_email ?? null, actor };
 }
 

@@ -7,7 +7,7 @@ import type { Actor } from '../shared/perm';
  *
  * Only the caller's agency (actor.agencyId, from the session) is ever read: every query below has `agency_id = ?` first. The change counter is shared by
  * all agencies, so a cursor is just a number; `agencyAsked` is the agency the browser's cursor belongs to. When it names an agency other than the one this request
- * works in (the super user switched agency, possibly in another tab), the cursor is ignored and everything is sent again.
+ * works in (a site administrator switched agency, possibly in another tab), the cursor is ignored and everything is sent again.
  */
 export async function syncSince(db: D1Database, actor: Actor, sinceRaw: number, agencyAsked?: string | null) {
   const colls = actor.role === 'dispatcher' ? DISPATCH_COLLS : FULL_COLLS;
@@ -21,7 +21,7 @@ export async function syncSince(db: D1Database, actor: Actor, sinceRaw: number, 
   if (!full && since === cursor) return { cursor, full: false, data: {} as Record<string, any[]>, deleted: {} as Record<string, string[]> };
 
   const ag = actor.agencyId;
-  // A super user viewing another agency also gets their own name in `people`, so rows they changed there show who did it.
+  // A site administrator viewing another agency also gets their own name in `people`, so rows they changed there show who did it.
   const away = actor.homeAgencyId !== ag;
   const stmts: D1PreparedStatement[] = colls.map((c) => {
     const s = SPECS[c];

@@ -7,13 +7,13 @@ import { emailEnabled, getMailer, inviteMessage, resetMessage, setPasswordLink }
 import { newToken, retireUnused } from './tokens';
 import { HttpError } from './http';
 import { ROLE_LIST } from '../shared/constants';
-import { can, canManageUser, cleanOverrides, effectivePerms, manageableRoles, NEVER_GRANTABLE, PERM_KEYS, roleHas, SUPER_ONLY_KEYS, type Actor } from '../shared/perm';
+import { can, canManageUser, cleanOverrides, effectivePerms, isAdmin, manageableRoles, NEVER_GRANTABLE, PERM_KEYS, roleHas, type Actor } from '../shared/perm';
 import { loadRolePerms } from './auth';
-import { isSuperuserAccount } from './env';
-import { checkSuperEmailAllowed, getAgency } from './agencies';
+import { isSiteAdminAccount } from './env';
+import { getAgency } from './agencies';
 
 const publicUser = (r: any, env?: Env) => ({
-  isSuperuser: env ? isSuperuserAccount(env, r.email, r.agency_id) : false, permOverrides: parseOverrides(r.perm_overrides),
+  isSiteAdmin: env ? isSiteAdminAccount(env, r.role, r.agency_id) : false, permOverrides: parseOverrides(r.perm_overrides),
   id: r.id, email: r.email, name: r.name, role: r.role, baseIds: safeJson(r.base_ids), mechanicId: r.mechanic_id ?? null,
   active: !!r.active, mustChangePassword: !!r.must_change_password, invited: isInvited(r), lastLoginAt: r.last_login_at ?? null, createdAt: r.created_at,
 });
@@ -29,17 +29,15 @@ function requireUsersPerm(actor: Actor) {
   if (!can(actor, 'users')) throw forbidden();
 }
 /**
- * Who may manage whom. The super user: everyone but themselves. Anyone else: only roles below their own (a system administrator
- * manages fleet managers and below, a fleet manager manages base supervisors and below). Nobody but the super user touches a super user's account.
- * Looking after your own account (name, bases) is allowed so long as the role does not change.
+ * Who may manage whom. A system administrator: everyone in their agency but themselves, other system administrators included. Anyone else:
+ * only roles below their own (a fleet manager manages base supervisors and below). Looking after your own account (name, bases) is allowed
+ * so long as the role does not change.
  */
-function checkTarget(env: Env, actor: Actor, target: { id?: string; email: string; role: string; agency_id: string }, opts: { self?: boolean; allowReserved?: boolean } = {}) {
-  // An account with the owner's email in any agency but the home one can never be changed (it may only be deactivated, see setActive).
-  if (!opts.allowReserved) checkSuperEmailAllowed(env, target.agency_id, target.email);
+function checkTarget(env: Env, actor: Actor, target: { id?: string; email: string; role: string; agency_id: string }, opts: { self?: boolean } = {}) {
   if (opts.self && target.id === actor.id) return;
-  const isSuper = isSuperuserAccount(env, target.email, target.agency_id);
-  if (isSuper && !actor.isSuper) throw forbidden('Only the super user can change the super user account.');
-  if (!canManageUser(actor, { id: target.id ?? '', role: target.role, isSuper })) throw forbidden('You cannot manage that person.');
+  const isSiteAdmin = isSiteAdminAccount(env, target.role, target.agency_id);
+  if (isSiteAdmin && !actor.isSiteAdmin) throw forbidden('Only a system administrator can change a system administrator.');
+  if (!canManageUser(actor, { id: target.id ?? '', role: target.role, isSiteAdmin })) throw forbidden('You cannot manage that person.');
 }
 /** The role being given must be one this actor may hand out. */
 function checkAssignRole(actor: Actor, role: string) {
@@ -94,7 +92,6 @@ export async function createUser(env: Env, actor: Actor, body: unknown) {
   if (invite && !emailEnabled(env)) throw bad('Email is not set up, so invite links cannot be sent. Choose a password instead.', 'email_disabled');
   if (i.password !== undefined) { const p = passwordProblem(i.password, i.email); if (p) throw bad(p); }
   checkAssignRole(actor, i.role);
-  checkSuperEmailAllowed(env, actor.agencyId, i.email); // the owner's email only exists in the home agency
   await validateLinks(env, actor.agencyId, i.role, i.baseIds, i.mechanicId);
   if (await first(env.DB, 'SELECT 1 FROM users WHERE agency_id = ? AND email = ?', actor.agencyId, i.email)) throw conflict('Another user already has that email address.', 'duplicate_email');
   const id = uid('u');
@@ -173,7 +170,7 @@ export async function updateUser(env: Env, actor: Actor, id: string, body: unkno
   if (!u) throw notFound();
   checkTarget(env, actor, u, { self: true });
   if (u.id === actor.id && i.role !== u.role) throw bad('You cannot change your own role.');
-  if (u.id === actor.id && !actor.isSuper) {
+  if (u.id === actor.id && !isAdmin(actor)) {
     // Bases and the linked mechanic decide what someone can see and work on, so nobody widens their own reach.
     const sameBases = JSON.stringify([...safeJson(u.base_ids)].sort()) === JSON.stringify([...i.baseIds].sort());
     if (!sameBases || (i.mechanicId ?? null) !== (u.mechanic_id ?? null)) throw forbidden('You cannot change your own bases or linked mechanic. Ask the person above you.');
@@ -191,7 +188,7 @@ export async function setActive(env: Env, actor: Actor, id: string, active: bool
   requireUsersPerm(actor);
   const u = await agencyRow<any>(env.DB, 'users', actor.agencyId, id);
   if (!u) throw notFound();
-  if (u.id !== actor.id) checkTarget(env, actor, u, { allowReserved: !active }); // a stray account with the owner's email may be switched off, never on
+  if (u.id !== actor.id) checkTarget(env, actor, u);
   if (u.id === actor.id) throw bad('You cannot deactivate your own account.');
   const tx = new Tx(env.DB, actor);
   tx.run(`UPDATE users SET active=?, seq=${SEQ}, updated_at=? WHERE id=? AND agency_id=?`, b2i(active), tx.at, id, tx.agency);
@@ -204,21 +201,21 @@ export async function setActive(env: Env, actor: Actor, id: string, active: bool
 /**
  * Replace one person's permission changes. The body lists only the keys to change from the role default; anything equal to the default is dropped.
  * "Role default" here means the role's built-in default with any change made on the Roles & permissions screen.
- * Rules: only the super user and system administrators may do this (a system administrator: fleet managers and below; fleet managers may not);
- * you cannot edit yourself; you can only turn ON what you effectively have yourself; users and setup can only be granted by the super user;
- * backups can never be granted. Turning things off is always allowed.
+ * Rules: only system administrators may do this (fleet managers may not); you cannot edit yourself; a system administrator always has
+ * every permission, so their own permissions cannot be changed; backups can never be granted. Turning things off is always allowed.
  */
 const permsIn = z.object({ overrides: z.record(z.string(), z.boolean()) });
 export async function setPermissions(env: Env, actor: Actor, id: string, body: unknown) {
   requireUsersPerm(actor);
-  if (!actor.isSuper && actor.role !== 'system_admin') throw forbidden('Only the super user and system administrators can change a person\'s permissions.');
+  if (!isAdmin(actor)) throw forbidden('Only system administrators can change a person\'s permissions.');
   const i = parse(permsIn, body);
   const u = await agencyRow<any>(env.DB, 'users', actor.agencyId, id);
   if (!u) throw notFound();
   if (u.id === actor.id) throw forbidden('You cannot change your own permissions.');
   checkTarget(env, actor, u);
+  if (u.role === 'system_admin') throw bad('A system administrator always has every permission, so there is nothing to change.');
   for (const k of Object.keys(i.overrides)) {
-    if (NEVER_GRANTABLE.includes(k)) throw bad('Backups are for the super user only and cannot be given to a person.');
+    if (NEVER_GRANTABLE.includes(k)) throw bad('Backups are for site administrators only and cannot be given to a person.');
     if (!PERM_KEYS.includes(k)) throw bad(`Unknown permission: ${k}.`);
   }
   const before = parseOverrides(u.perm_overrides);
@@ -228,7 +225,6 @@ export async function setPermissions(env: Env, actor: Actor, id: string, body: u
   const was = effectivePerms({ role: u.role, permOverrides: before, roleOverrides: ro }), will = effectivePerms({ role: u.role, permOverrides: next, roleOverrides: ro });
   for (const k of PERM_KEYS) {
     if (will[k] && !was[k]) {
-      if (SUPER_ONLY_KEYS.includes(k) && !actor.isSuper) throw forbidden('Only the super user can grant that permission.');
       if (!can(actor, k)) throw forbidden('You can only grant permissions you have yourself.');
     }
   }

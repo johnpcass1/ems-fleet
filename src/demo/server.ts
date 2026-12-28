@@ -1,5 +1,6 @@
 /**
- * The demo: the real API (src/worker) running inside the visitor's browser against a throwaway in-memory database filled with the GEMA sample fleet.
+ * The demo: the real API (src/worker) running inside the visitor's browser against a throwaway in-memory database filled with a made-up
+ * New York City sample fleet (src/shared/sample.ts).
  *
  * - Nothing is sent to the real server and nothing is saved anywhere: reloading the page starts the demo again from scratch.
  * - There is one demo person for each role, and the visitor switches between them (switchTo). Every rule and permission is the real one.
@@ -15,7 +16,9 @@ import { docsToStatements } from '../shared/docs-to-sql';
 import type { Role } from '../shared/constants';
 import { DemoD1 } from './d1';
 
-export const DEMO_AGENCY = 'GEMA';
+export const DEMO_AGENCY = 'DEMO';
+/** The made-up agency the demo shows (see src/shared/sample.ts). */
+export const DEMO_AGENCY_NAME = 'Five Boroughs Public Safety (demo)';
 const COOKIE = 'gf_session';
 const ORIGIN = 'https://demo.invalid';
 
@@ -66,12 +69,15 @@ export async function createDemoServer(SQL: SqlJsStatic, migrations: string[]): 
     ASSETS: { fetch: async () => new Response('Not found', { status: 404 }) },
     APP_URL: ORIGIN,
     PBKDF2_ITERATIONS: '1000',
-    SUPERUSER_EMAILS: '', // nobody is the super user in the demo, so features, backups and agencies stay out of reach
-    SUPERUSER_AGENCY: DEMO_AGENCY,
+    // The home agency is one with nobody in it, so the demo's system administrator is not a site administrator: features, backups and
+    // agencies stay out of reach. Uploads are locked off (UPLOADS_ALLOWED is not set).
+    HOME_AGENCY: 'NONE',
   };
   const ctx: any = { waitUntil: (p: Promise<unknown>) => { Promise.resolve(p).catch(() => {}); }, passThroughOnException: () => {}, props: {} };
 
-  /* the GEMA sample fleet, then one person per role */
+  /* the demo agency and its sample fleet, then one person per role */
+  const at0 = new Date().toISOString();
+  await DB.prepare('INSERT INTO agencies (id, name, active, created_by, created_at, updated_at) VALUES (?, ?, 1, NULL, ?, ?)').bind(DEMO_AGENCY, DEMO_AGENCY_NAME, at0, at0).run();
   const { stmts } = docsToStatements(buildSample(), { sample: true, agency: DEMO_AGENCY });
   await DB.batch([DB.prepare('UPDATE counter SET v = v + 1 WHERE id = 1'), ...stmts.map((s) => DB.prepare(s.sql).bind(...s.params))]);
   const now = new Date().toISOString();
@@ -116,10 +122,7 @@ export async function createDemoServer(SQL: SqlJsStatic, migrations: string[]): 
     return DEMO_PEOPLE.filter((p) => by.has(p.id)).map((p) => ({ ...p, role: by.get(p.id).role as Role, active: !!by.get(p.id).active }));
   }
 
-  /* a bus check list, so crews can do a check straight away (made through the API, as a fleet manager would) */
   await switchTo(DEFAULT_PERSON);
-  const r = await handle(new Request(ORIGIN + '/api/bus-check-lists/standard', { method: 'POST', headers: { 'X-Requested-With': 'gema-fleet' } }));
-  if (!r.ok) console.warn('Demo: could not add the standard bus check list', r.status, await r.text());
 
   return { fetch: handle, switchTo, people, current: () => who };
 }

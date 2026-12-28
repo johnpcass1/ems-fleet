@@ -1,6 +1,5 @@
 /** Forms, button actions and global event wiring. */
 import { RANK, checkReading, toCsv } from '../shared/pure';
-import { parseShiftTimes } from '../shared/buscheck';
 import { STATUS, isAvail, isOos } from '../shared/constants';
 import { D, LST, ui, S, can, canWo, settings, uploadsOn, vehiclesSorted, basesSorted, baseName, unitOf, readingsOf, wosOf, vsum, hasSample, coverageAfterRemoval, coverageEffect, saveUi } from './state';
 import { $, $$, esc, num, gyd, cur, moneyStep, todayStr, toast, selHtml, field, inp, nv, val, run } from './util';
@@ -20,19 +19,17 @@ import { userForms, userActs, syncPermsForm } from './users-ui';
 import { roleActs, roleCellChanged, rolePick } from './roles-ui';
 import { activityActs } from './activity-ui';
 import { agencyForms, agencyActs } from './agencies-ui';
-import { busCheckActs } from './buscheck-ui';
-import { busChecksActs } from './buschecks-ui';
 
 export const FORMS:Record<string,any>={};
 function saveBlob(name,blob){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 export function openVehicleForm(v?){
-  const e=!!v;v=v||{status:'in_service',type:'Type II ambulance'};
+  const e=!!v;v=v||{status:'in_service',type:''};
   const progs=LST.pmPrograms.map(p=>[p.id,p.name]);
   showDrawer(e?`Edit ${v.unit}`:'Add vehicle',`<form data-form="vehicle" data-id="${e?esc(v.id):''}" id="vehForm" novalidate>
-    <div class="fgrid">${field('Unit name',inp('vf-unit',v.unit,'text','required placeholder="AMB-21" maxlength="30"'))}${field('Plate',inp('vf-plate',v.plate,'text','maxlength="20"'))}</div>
+    <div class="fgrid">${field('Unit name',inp('vf-unit',v.unit,'text','required placeholder="e.g. A-21, E-5, P-12" maxlength="30"'))}${field('Plate',inp('vf-plate',v.plate,'text','maxlength="20"'))}</div>
     ${field('VIN',inp('vf-vin',v.vin,'text','maxlength="24"'))}
     <div class="fgrid">${field('Make',inp('vf-make',v.make,'text','required'))}${field('Model',inp('vf-model',v.model,'text','required'))}${field('Year',inp('vf-year',v.year,'number','min="1990" max="2100"'))}</div>
-    <div class="fgrid">${field('Type',inp('vf-type',v.type,'text'))}${field('Base',selHtml('vf-base',baseOpts(false),v.baseId||'','required'))}</div>
+    <div class="fgrid">${field('Type',inp('vf-type',v.type,'text','placeholder="Ambulance, fire engine, patrol car..." maxlength="60"'))}${field('Base',selHtml('vf-base',baseOpts(false),v.baseId||'','required'))}</div>
     <div class="fgrid">${field('In service since',inp('vf-ins',v.inServiceDate,'date'))}${field('Warranty ends',inp('vf-war',v.warrantyEnd,'date'))}</div>
     <div class="fgrid">${field('Engine hours',inp('vf-hours',v.engineHours??0,'number','min="0" step="1" required inputmode="numeric"'))}${field('Odometer (km)',inp('vf-km',v.odometerKm??0,'number','min="0" step="1" inputmode="numeric"'))}</div>
     ${field('PM program',selHtml('vf-prog',progs.length?progs:[['','No program yet']],v.pmProgramId||progs[0]?.[0]||''))}
@@ -193,7 +190,7 @@ const taskRow=t=>{const n=++pfN;return `<div class="panel trow" data-tid="${esc(
   <div class="fgrid">${field('Every (hours)',`<input id="pf-h-${n}" name="th" type="number" min="0" value="${esc(t.intervalHours??'')}" inputmode="numeric">`)}${field('Every (days)',`<input id="pf-d-${n}" name="td" type="number" min="0" value="${esc(t.intervalDays??'')}" inputmode="numeric">`)}${field('Every (km)',`<input id="pf-k-${n}" name="tk" type="number" min="0" value="${esc(t.intervalKm??'')}" inputmode="numeric">`)}</div>
   <button class="btn sm danger" type="button" data-act="prog-rmtask" id="pf-rm-${n}">Remove task</button></div>`;};
 export function openProgramForm(p?){
-  const e=!!p;p=p||{name:'',appliesTo:'Type II ambulance',tasks:[]};
+  const e=!!p;p=p||{name:'',appliesTo:'',tasks:[]};
   showDrawer(e?'Edit PM program':'Add PM program',`<form data-form="program" data-id="${e?esc(p.id):''}" id="progForm" novalidate>
     <div class="warnbox">Confirm intervals with the manufacturer’s schedule. A task is due at whichever limit (hours, days or km) comes first.</div>
     ${field('Program name',inp('pf-name',p.name,'text','required'))}${field('Applies to (vehicle type)',inp('pf-applies',p.appliesTo,'text'))}
@@ -211,14 +208,12 @@ FORMS.program=async f=>{
 };
 FORMS.settings=async f=>{
   if(!can('setup'))return;
-  const o={currency:val('st-cur')||'GYD',approvalThresholdGYD:nv(val('st-thr'))??150000,dueSoonHours:nv(val('st-h'))??25,dueSoonDays:nv(val('st-d'))??14,comebackDays:nv(val('st-cb'))??30,busCheckShifts:val('st-shifts')||'07:00, 19:00'};
-  const sp=parseShiftTimes(o.busCheckShifts);if(!sp.ok){toast((sp as any).error,true);$('#st-shifts').focus();return;}
-  o.busCheckShifts=(sp as any).text;
+  const o={currency:val('st-cur')||'GYD',approvalThresholdGYD:nv(val('st-thr'))??150000,dueSoonHours:nv(val('st-h'))??25,dueSoonDays:nv(val('st-d'))??14,comebackDays:nv(val('st-cb'))??30};
   if(await run(()=>saveSettings(o)))toast('Settings saved');
 };
 
 FORMS.features=async f=>{
-  if(!(S.me&&S.me.isSuperuser))return;
+  if(!(S.me&&S.me.isSiteAdmin))return;
   const on=!!(document.getElementById('ft-uploads') as HTMLInputElement|null)?.checked;
   if(await run(()=>saveFeatures({uploads:on})))toast(on?'Photo and PDF uploads turned on':'Photo and PDF uploads turned off');
 };
@@ -386,8 +381,6 @@ Object.assign(FORMS,userForms);
 Object.assign(acts,userActs);
 Object.assign(acts,roleActs);
 Object.assign(acts,activityActs);
-Object.assign(acts,busCheckActs);
-Object.assign(acts,busChecksActs);
 Object.assign(FORMS,agencyForms);
 Object.assign(acts,agencyActs);
 Object.assign(acts,layoutActs);

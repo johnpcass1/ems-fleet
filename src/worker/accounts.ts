@@ -6,6 +6,7 @@ import type { AppEnv } from './env';
 import { HttpError, bad, parse, nowISO } from './http';
 import { Tx, SEQ, first, auditStmt } from './db';
 import { COOKIE, actorFrom, createSession, hashPassword, iterationsFor, passwordProblem, sha256Hex } from './auth';
+import { uploadsAllowed } from './env';
 import { emailEnabled, getMailer, resetMessage, setPasswordLink } from './mail';
 import { lookupToken, newToken, retireUnused } from './tokens';
 import { CODE_RE, getAgency, normCode } from './agencies';
@@ -17,10 +18,10 @@ const WINDOW_MS = 3600e3;
 
 /**
  * The person as the browser sees them. `agency` is the agency the screens show (the one the request works in); `homeAgency` is the account's own.
- * They differ only while the super user is viewing another agency.
+ * They differ only while a site administrator is viewing another agency.
  */
 export const publicMe = (u: any) => ({
-  id: u.id, email: u.email, name: u.name, role: u.role, baseIds: u.baseIds, mechanicId: u.mechanicId, mustChangePassword: !!u.mustChangePassword, isSuperuser: !!u.isSuper, perms: u.perms ?? {},
+  id: u.id, email: u.email, name: u.name, role: u.role, baseIds: u.baseIds, mechanicId: u.mechanicId, mustChangePassword: !!u.mustChangePassword, isSiteAdmin: !!u.isSiteAdmin, perms: u.perms ?? {},
   agency: { id: u.agencyId, name: u.agencyName }, homeAgency: { id: u.homeAgencyId, name: u.homeAgencyName },
 });
 
@@ -99,5 +100,5 @@ export async function setPasswordFromLink(c: Context<AppEnv>) {
   tx.audit('auth.set_password', 'user', u.id, null, { how: t.purpose });
   await tx.commit();
   await createSession(c, u.id, u.agency_id);
-  return c.json({ user: publicMe({ ...actor, mustChangePassword: false }), emailEnabled: emailEnabled(c.env) });
+  return c.json({ user: publicMe({ ...actor, mustChangePassword: false }), emailEnabled: emailEnabled(c.env), uploadsAllowed: uploadsAllowed(c.env) });
 }

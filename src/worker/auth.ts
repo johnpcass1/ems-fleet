@@ -1,7 +1,7 @@
 import type { Context, Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Env } from './env';
-import { isSuperuserAccount } from './env';
+import { isSiteAdminAccount } from './env';
 import { cleanOverrides, cleanRolePerms, effectivePerms, type RolePerms } from '../shared/perm';
 import { all, first } from './db';
 import { HttpError, nowISO } from './http';
@@ -100,7 +100,7 @@ export function clearSessionCookie(c: Context<AppEnv>) {
  * Looks up the logged-in user and the agency this request works in. Sets c.var.user or throws 401.
  *
  * THE place where the agency of a request is decided: `user.agencyId` is the agency whose rows every query may touch. It is the agency the account
- * belongs to, unless the account is a super user (email in SUPERUSER_EMAILS AND home agency) who has opened another active agency, in which case the
+ * belongs to, unless the account is a site administrator (a system administrator of the home agency) who has opened another active agency, in which case the
  * session's acting_agency_id is used. Nothing from the browser (header, cookie value, body, query) can change it. A session is refused when its
  * account is deactivated, when the agency is deactivated, or when the session's agency is not the account's agency.
  */
@@ -131,9 +131,9 @@ export async function requireAuth(c: Context<AppEnv>, next: Next) {
   }
   let baseIds: string[] = [];
   try { baseIds = JSON.parse(row.base_ids || '[]'); } catch { /* ignore */ }
-  const isSuper = isSuperuserAccount(c.env, row.email, row.agency_id);
-  // Only a super user may act in another agency, and only in one that exists and is active; otherwise the session is simply in its own agency.
-  const acting = isSuper && row.act_id && row.act_active && row.act_id !== row.agency_id ? { id: row.act_id as string, name: row.act_name as string } : null;
+  const isSiteAdmin = isSiteAdminAccount(c.env, row.role, row.agency_id);
+  // Only a site administrator may act in another agency, and only in one that exists and is active; otherwise the session is simply in its own agency.
+  const acting = isSiteAdmin && row.act_id && row.act_active && row.act_id !== row.agency_id ? { id: row.act_id as string, name: row.act_name as string } : null;
   const agencyId = acting ? acting.id : (row.agency_id as string);
   // Permissions are read from the users table on every request, so a change by an administrator applies at once.
   c.set('user', {
@@ -180,18 +180,18 @@ export async function loadRolePerms(db: D1Database, agency: string): Promise<Rol
   try { return r?.rp ? cleanRolePerms(JSON.parse(r.rp)) : {}; } catch { return {}; }
 }
 /**
- * Build the acting person from a users row: role, bases, super user flag, own permission changes and the finished permission map.
- * `row.agency_id` is the account's own agency; `agencyId` is the agency the request works in (only different for a super user viewing another agency).
+ * Build the acting person from a users row: role, bases, site administrator flag, own permission changes and the finished permission map.
+ * `row.agency_id` is the account's own agency; `agencyId` is the agency the request works in (only different for a site administrator viewing another agency).
  */
-export function actorFrom(env: Pick<Env, 'SUPERUSER_EMAILS' | 'SUPERUSER_AGENCY'>, row: any, rolePerms: RolePerms = {}, agencyId?: string) {
+export function actorFrom(env: Pick<Env, 'HOME_AGENCY' | 'SUPERUSER_AGENCY'>, row: any, rolePerms: RolePerms = {}, agencyId?: string) {
   let baseIds: string[] = [];
   try { const v = JSON.parse(row.base_ids || '[]'); if (Array.isArray(v)) baseIds = v; } catch { /* ignore */ }
   let raw: unknown = {};
   try { raw = JSON.parse(row.perm_overrides || '{}'); } catch { /* ignore */ }
-  const base = { role: row.role as Role, isSuper: isSuperuserAccount(env, row.email, row.agency_id), permOverrides: cleanOverrides(raw), roleOverrides: rolePerms[row.role] ?? {} };
+  const base = { role: row.role as Role, isSiteAdmin: isSiteAdminAccount(env, row.role, row.agency_id), permOverrides: cleanOverrides(raw), roleOverrides: rolePerms[row.role] ?? {} };
   return {
     id: row.id as string, email: row.email as string, name: row.name as string, role: base.role, baseIds, mechanicId: (row.mechanic_id ?? null) as string | null,
-    agencyId: (base.isSuper && agencyId ? agencyId : row.agency_id) as string, homeAgencyId: row.agency_id as string,
-    isSuper: base.isSuper, permOverrides: base.permOverrides, roleOverrides: base.roleOverrides, perms: effectivePerms(base),
+    agencyId: (base.isSiteAdmin && agencyId ? agencyId : row.agency_id) as string, homeAgencyId: row.agency_id as string,
+    isSiteAdmin: base.isSiteAdmin, permOverrides: base.permOverrides, roleOverrides: base.roleOverrides, perms: effectivePerms(base),
   };
 }

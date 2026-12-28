@@ -1,5 +1,5 @@
 /**
- * The demo (src/demo): the real API running on an in-memory database filled with the GEMA sample fleet.
+ * The demo (src/demo): the real API running on an in-memory database filled with the made-up New York City sample fleet.
  * Checks that it starts, that every demo person sees what their role allows, that changes stay in memory, and that the things
  * the demo must never do (uploads, turning uploads on, backups, agencies, passwords) are refused.
  */
@@ -29,18 +29,19 @@ describe('demo', () => {
     expect(DEMO_PEOPLE.map((p) => p.role).sort()).toEqual([...ROLE_LIST].sort());
     const s = await call(d, 'GET', '/auth/session');
     expect(s.json.user.role).toBe('fleet_manager');
-    expect(s.json.user.agency.id).toBe('GEMA');
-    expect(s.json.user.isSuperuser).toBeFalsy();
+    expect(s.json.user.agency.id).toBe('DEMO');
+    expect(s.json.user.agency.name).toBe('Five Boroughs Public Safety (demo)');
+    expect(s.json.user.isSiteAdmin).toBeFalsy();
   });
 
-  it('loads the GEMA sample fleet and a bus check list', async () => {
+  it('loads the sample fleet', async () => {
     const r = await call(d, 'GET', '/sync?since=0');
     expect(r.status).toBe(200);
     expect(r.json.data.vehicles.length).toBeGreaterThan(10);
     expect(r.json.data.vehicles.every((v: any) => v.sample)).toBe(true);
     expect(r.json.data.workOrders.length).toBeGreaterThan(5);
-    expect(r.json.data.busCheckLists.length).toBe(1);
-    expect(r.json.data.settings.find((s: any) => s.id === 'GEMA').features?.uploads === true).toBe(false); // missing means off
+    expect(r.json.data.busCheckLists).toBeUndefined(); // bus checks were removed
+    expect(r.json.data.settings.find((s: any) => s.id === 'DEMO').features?.uploads === true).toBe(false); // missing means off
   });
 
   it('every demo person can sign in and gets what their role allows', async () => {
@@ -83,7 +84,7 @@ describe('demo', () => {
       expect(r.status, `${m} ${p}`).toBe(403);
       expect(r.json.code).toBe('demo');
     }
-    const s = (await call(d, 'GET', '/sync?since=0')).json.data.settings.find((x: any) => x.id === 'GEMA');
+    const s = (await call(d, 'GET', '/sync?since=0')).json.data.settings.find((x: any) => x.id === 'DEMO');
     expect(s.features?.uploads === true).toBe(false);
   });
 });

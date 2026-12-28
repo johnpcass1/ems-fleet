@@ -64,3 +64,6 @@ export function fmtMoney(n: unknown, code?: unknown): string {
 }
 /** Round an amount to what the currency stores: whole G$, or cents. */
 export const roundMoney = (n: number, code?: unknown) => { const f = 10 ** currencyOf(code).decimals; return Math.round(n * f) / f; };
+
+/** Problems with this `source` are equipment shortages recorded by the removed bus check feature. Old rows may still exist; they are never shown as vehicle problems. */
+export const SHORTAGE_SOURCE = 'bus_check';

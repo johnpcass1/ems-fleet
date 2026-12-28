@@ -204,12 +204,12 @@ const DESCRIBE: Record<string, Describer> = {
   'auth.set_password': (r) => S(r.after?.how === 'invite' ? 'Chose a password from an invite link' : 'Chose a new password from a reset link'),
   'auth.forgot_password': () => S('Asked for a password reset link'),
 
-  /* agencies (super user) */
+  /* agencies (site administrators) */
   'agency.create': (r) => S('Added the agency ', r.after?.name || r.entityId || ''),
   'agency.rename': (r) => S('Renamed the agency ', r.before?.name || '', ' to ', r.after?.name || ''),
   'agency.deactivate': () => S('Deactivated this agency'),
   'agency.reactivate': () => S('Reactivated this agency'),
-  'agency.open': () => S('Opened this agency as the super user'),
+  'agency.open': () => S('Opened this agency as a site administrator'),
   'agency.close': () => S('Went back to their own agency'),
 
   /* people and permissions */

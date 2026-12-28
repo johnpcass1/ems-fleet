@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { api, as, makeUser, superCookie, seedDemo, row, rows, E, PASSWORD, SUPER_EMAIL, loginAs } from './helpers';
+import { api, as, makeUser, siteAdminCookie, seedDemo, row, rows, E, PASSWORD, SITE_ADMIN_EMAIL, loginAs, otherAgencyAdminCookie } from './helpers';
 import { Tx } from '../../src/worker/db';
 import { EXPORT_MAX } from '../../src/worker/activity';
 import { env } from 'cloudflare:workers';
@@ -17,8 +17,8 @@ const get = (cookie: string, qs = '') => api('GET', `${A}${qs ? '?' + qs : ''}`,
 const ids = (r: any) => r.json.rows.map((x: any) => x.id);
 
 describe('access', () => {
-  it('super user and system administrator get 200; everybody else 403; logged-out 401', async () => {
-    const sup = await superCookie();
+  it('site administrator and system administrator get 200; everybody else 403; logged-out 401', async () => {
+    const sup = await siteAdminCookie();
     const sa = (await as('system_admin')).cookie;
     for (const c of [sup, sa]) {
       expect((await get(c)).status).toBe(200);
@@ -34,15 +34,14 @@ describe('access', () => {
     expect((await api('GET', A)).status).toBe(401);
     expect((await api('GET', `${A}/export`)).status).toBe(401);
   });
-  it('a super user whose role is not an admin role still gets in (the rule is isSuper || system_admin)', async () => {
-    await makeUser('viewer', { email: SUPER_EMAIL });
-    expect((await get(await loginAs({ email: SUPER_EMAIL, password: PASSWORD }))).status).toBe(200);
+  it('another agency\'s system administrator gets in for their own agency', async () => {
+    expect((await get(await otherAgencyAdminCookie())).status).toBe(200);
   });
 });
 
 describe('filters and paging', () => {
   let sup: string;
-  beforeEach(async () => { sup = await superCookie(); await clearAudit(); });
+  beforeEach(async () => { sup = await siteAdminCookie(); await clearAudit(); });
 
   it('returns newest first with the actor, category and parsed before/after', async () => {
     const u = await makeUser('crew', { name: 'Jane Doe' });
@@ -50,7 +49,7 @@ describe('filters and paging', () => {
     await put({ at: '2026-11-02T15:00:00.000Z', user: u.id, email: u.email, action: 'wo.close', et: 'work_order' });
     const r = await get(sup, 'userId=' + u.id);
     expect(r.json.rows.map((x: any) => x.action)).toEqual(['wo.close', 'vehicle.move']);
-    expect(r.json.rows[1]).toMatchObject({ category: 'vehicles', before: { baseId: 'b-hq' }, after: { baseId: 'b-linden' }, actor: { id: u.id, name: 'Jane Doe', email: u.email, role: 'crew', active: true, isSuper: false } });
+    expect(r.json.rows[1]).toMatchObject({ category: 'vehicles', before: { baseId: 'b-hq' }, after: { baseId: 'b-linden' }, actor: { id: u.id, name: 'Jane Doe', email: u.email, role: 'crew', active: true, isSiteAdmin: false } });
     expect(r.json.hasMore).toBe(false);
   });
   it('resolves the CURRENT name, shows deactivated people, and falls back to the stored id', async () => {
@@ -65,10 +64,10 @@ describe('filters and paging', () => {
     expect(r[0].actor).toBeNull();
     expect(r[0].email).toBe('create-admin script');
   });
-  it('marks the super user', async () => {
+  it('marks a site administrator', async () => {
     await get(sup); // creates the super account
-    await put({ at: '2026-11-01T15:00:00.000Z', user: (await row('SELECT id FROM users WHERE email = ?', SUPER_EMAIL)).id, email: SUPER_EMAIL });
-    expect((await get(sup)).json.rows[0].actor.isSuper).toBe(true);
+    await put({ at: '2026-11-01T15:00:00.000Z', user: (await row('SELECT id FROM users WHERE email = ?', SITE_ADMIN_EMAIL)).id, email: SITE_ADMIN_EMAIL });
+    expect((await get(sup)).json.rows[0].actor.isSiteAdmin).toBe(true);
   });
   it('filters by person', async () => {
     const a = await makeUser('crew'), b = await makeUser('crew');
@@ -208,7 +207,7 @@ describe('sign-in history', () => {
   });
   it('shows up in the activity list under Sign-ins', async () => {
     const u = await makeUser('crew');
-    const sup = await superCookie();
+    const sup = await siteAdminCookie();
     await login(u.email, 'nope-nope-nope'); await login(u.email, PASSWORD);
     const r = (await get(sup, 'type=sign_ins&userId=' + u.id)).json.rows;
     expect(r.map((x: any) => x.action)).toEqual(['auth.login', 'auth.login_failed']);
@@ -228,7 +227,7 @@ describe('the audit writer never stores secrets', () => {
     expect(a.before_json + a.after_json).not.toMatch(/pw-|hash-|tok-|sess-|LinkSecret|"rt"/);
   });
   it('and the list answer is sanitised again on the way out (rows written before this existed)', async () => {
-    const sup = await superCookie(); await clearAudit();
+    const sup = await siteAdminCookie(); await clearAudit();
     await put({ at: '2026-11-01T15:00:00.000Z', after: { ok: 1, password: 'old-leak', token: 't0k' } });
     const r = await get(sup);
     expect(r.json.rows[0].after).toEqual({ ok: 1 });
@@ -253,7 +252,7 @@ describe('CSV export', () => {
   };
   it('is a CSV download of the current filtered view with readable sentences', async () => {
     await seedDemo();
-    const sup = await superCookie();
+    const sup = await siteAdminCookie();
     const fm = await as('fleet_manager', { name: 'Fran Manager' });
     await clearAudit();
     await api('POST', '/api/moves', { cookie: fm.cookie, body: { vehicleIds: ['v-02'], toBaseId: 'b-linden' } });
@@ -265,7 +264,7 @@ describe('CSV export', () => {
     expect(text.startsWith('﻿When (Guyana time),Person,Email,Role,Type,What happened')).toBe(true);
     const lines = text.trim().split('\r\n');
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toMatch(/Fran Manager,.*,Fleet manager,Vehicles,Moved GEMA-\d+ from .* to Linden,vehicle\.move,vehicle,v-02/);
+    expect(lines[1]).toMatch(/Fran Manager,.*,Fleet manager,Vehicles,Moved [A-Z]-\d+ from .* to Queens,vehicle\.move,vehicle,v-02/);
     expect(r.headers.get('x-activity-rows')).toBe('1');
     expect(r.headers.get('x-activity-truncated')).toBe('0');
     const all = (await csv(sup)).text;
@@ -275,7 +274,7 @@ describe('CSV export', () => {
     expect(none.text.trim().split('\r\n')).toHaveLength(1);
   });
   it('respects person, item and date filters', async () => {
-    const sup = await superCookie(); await clearAudit();
+    const sup = await siteAdminCookie(); await clearAudit();
     const a = await makeUser('crew', { name: 'Ann A' });
     await put({ at: '2026-11-10T15:00:00.000Z', user: a.id, eid: 'in-range' }); await put({ at: '2026-11-12T15:00:00.000Z', user: a.id, eid: 'out-range' }); await put({ at: '2026-11-10T15:00:00.000Z', eid: 'other-person' });
     const t = (await csv(sup, `userId=${a.id}&from=2026-11-10&to=2026-11-10`)).text;
@@ -284,12 +283,12 @@ describe('CSV export', () => {
   });
   it('keeps spreadsheet programs from running formulas typed into the email box', async () => {
     await api('POST', '/api/auth/login', { body: { agencyId: 'GEMA', email: '=cmd|calc@evil.org', password: 'x' } });
-    const { text } = await csv(await superCookie(), 'type=sign_ins');
+    const { text } = await csv(await siteAdminCookie(), 'type=sign_ins');
     expect(text).toContain("'=cmd|calc@evil.org");
     expect(text).not.toMatch(/,=cmd/);
   });
   it(`stops at ${EXPORT_MAX} rows, newest first, and says so`, async () => {
-    const sup = await superCookie(); await clearAudit();
+    const sup = await siteAdminCookie(); await clearAudit();
     const stmts: D1PreparedStatement[] = [];
     for (let i = 0; i < EXPORT_MAX + 120; i++) stmts.push(E.DB.prepare("INSERT INTO audit_log (at, action, entity_type, entity_id, created_at, updated_at) VALUES (?, 'vehicle.update', 'vehicle', ?, 'x', 'x')").bind(new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(), `bulk-${i}`));
     for (let i = 0; i < stmts.length; i += 500) await E.DB.batch(stmts.slice(i, i + 500));

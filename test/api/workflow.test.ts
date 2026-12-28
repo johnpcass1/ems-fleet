@@ -124,10 +124,10 @@ describe('work order lifecycle: create, approve, schedule, start, hold, resume, 
     expect((await wo(id)).overdueAtOpen).toBe(1);
     expect((await wo(id)).hoursAtOpen).toBe(v0.engine_hours);
 
-    // lines: a part and expensive labour -> over the G$150,000 threshold -> needs approval
-    expect((await api('POST', `/api/work-orders/${id}/lines`, { cookie: sup, body: { kind: 'part', description: 'Engine oil filter', repairCode: 'Engine', qty: 1, unitCost: 4500, partId: 'p-oilf' } })).status).toBe(200);
+    // lines: a part and expensive labour -> over the sample fleet's $1,500 threshold -> needs approval
+    expect((await api('POST', `/api/work-orders/${id}/lines`, { cookie: sup, body: { kind: 'part', description: 'Engine oil filter', repairCode: 'Engine', qty: 1, unitCost: 18, partId: 'p-oilf' } })).status).toBe(200);
     expect((await wo(id)).approvalNeeded).toBe(false);
-    expect((await api('POST', `/api/work-orders/${id}/lines`, { cookie: sup, body: { kind: 'labor', description: 'Labour', repairCode: 'Engine', qty: 30, unitCost: 6000 } })).status).toBe(200);
+    expect((await api('POST', `/api/work-orders/${id}/lines`, { cookie: sup, body: { kind: 'labor', description: 'Labour', repairCode: 'Engine', qty: 30, unitCost: 125 } })).status).toBe(200);
     expect((await wo(id)).approvalNeeded).toBe(true);
 
     // cannot schedule before approval; supervisor cannot approve
@@ -297,10 +297,10 @@ describe('moves', () => {
 
 describe('parts, vehicles, setup', () => {
   it('receiving stock sets a weighted average cost', async () => {
-    // p-oilf: 24 on hand at G$4,500; receive 24 at G$5,500 -> average 5,000
-    const r = await api('POST', '/api/parts/p-oilf/receive', { cookie: sup, body: { qty: 24, cost: 5500 } });
-    expect(r.json.unitCost).toBe(5000);
-    expect(await row("SELECT on_hand, unit_cost FROM parts WHERE id = 'p-oilf'")).toMatchObject({ on_hand: 48, unit_cost: 5000 });
+    // p-oilf: 24 on hand at $18; receive 24 at $22 -> average 20
+    const r = await api('POST', '/api/parts/p-oilf/receive', { cookie: sup, body: { qty: 24, cost: 22 } });
+    expect(r.json.unitCost).toBe(20);
+    expect(await row("SELECT on_hand, unit_cost FROM parts WHERE id = 'p-oilf'")).toMatchObject({ on_hand: 48, unit_cost: 20 });
     expect((await api('POST', '/api/parts/p-oilf/receive', { cookie: sup, body: { qty: 0, cost: 1 } })).status).toBe(400);
   });
   it('adds a vehicle with PM records, an opening reading, and refuses duplicate unit names', async () => {
@@ -321,7 +321,7 @@ describe('parts, vehicles, setup', () => {
     expect(r.status).toBe(200);
     expect((await row("SELECT COUNT(*) n FROM vehicle_pm WHERE task_id = 't-ac'")).n).toBe(0);
     const d = (await syncAll(fm, s0)).data;
-    expect(d.vehicles.length).toBe(20);
+    expect(d.vehicles.length).toBe(16); // the ambulances on that program (the other 4 units use pm-general)
     expect(d.pmPrograms[0].tasks.length).toBe(12);
     expect((await api('PUT', '/api/pm-programs/pm-type2', { cookie: fm, body: { name: 'x', tasks: [{ name: 'no interval' }] } })).status).toBe(400);
   });

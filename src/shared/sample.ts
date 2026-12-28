@@ -1,7 +1,11 @@
 // @ts-nocheck -- verbatim port of the prototype demo-data generator (dev/test only); not part of the production bundle
 import { DAY, gyDate, addDays, p2 } from './pure';
 
-/* Demo fleet from the approved prototype. Dates are relative to the moment it is built. Only used by seed:demo, the tests and the e2e run. */
+/*
+ * Demo fleet: a made-up public-safety agency in New York City (not a real service), mostly ambulances with a few supervisor SUVs, a fire
+ * engine and a police patrol car, priced in US dollars. Dates are relative to the moment it is built. Used by the in-browser demo,
+ * seed:demo, the tests and the e2e run. Ids (b-hq, v-01, m-2, ...) are fixed because the tests use them.
+ */
 
 export const PM_TASKS:any[]=[
   {id:'t-oil',name:'Engine oil & filter',group:'Engine & drivetrain',intervalHours:250,intervalDays:180,intervalKm:null},
@@ -18,6 +22,9 @@ export const PM_TASKS:any[]=[
   {id:'t-annual',name:'Annual safety inspection',group:'Annual',intervalHours:null,intervalDays:365,intervalKm:null}
 ];
 
+/** Task ids are unique across programs, so the other-vehicles program uses g-oil, g-fuel, ... for the same tasks. */
+const gid=(id:string)=>id.replace(/^t-/,'g-');
+
 export function buildSample():any{
   const now=Date.now(),today=gyDate(now);
   const ago=n=>new Date(now-n*DAY-3*36e5).toISOString();   // timestamp n days ago
@@ -26,23 +33,24 @@ export function buildSample():any{
   const out:any={bases:[],pmPrograms:[],vehicles:[],meterReadings:[],statusEvents:[],issues:[],workOrders:[],parts:[],mechanics:[],settings:[]};
   const put=(c:string,id:string,o:any)=>out[c].push({id,...o,sample:true});
 
-  [['b-hq','HQ','Georgetown, Region 4',4],['b-diamond','Diamond','Region 4',2],['b-linden','Linden','Region 10',2],['b-newamsterdam','New Amsterdam','Region 6',2],['b-lethem','Lethem','Region 9',1]]
+  [['b-hq','Manhattan HQ','Manhattan, New York',4],['b-diamond','Brooklyn','Brooklyn, New York',2],['b-linden','Queens','Queens, New York',2],['b-newamsterdam','Bronx','Bronx, New York',2],['b-lethem','Staten Island','Staten Island, New York',1]]
     .forEach(([id,name,region,minUnits])=>put('bases',id,{name,region,minUnits}));
-  put('settings','main',{approvalThresholdGYD:150000,dueSoonHours:25,dueSoonDays:14,comebackDays:30});
-  put('pmPrograms','pm-type2',{name:'Type II ambulance — engine hours (example intervals)',appliesTo:'Type II ambulance',tasks:PM_TASKS});
+  put('settings','main',{currency:'USD',approvalThresholdGYD:1500,dueSoonHours:25,dueSoonDays:14,comebackDays:30});
+  put('pmPrograms','pm-type2',{name:'Type III ambulance — engine hours (example intervals)',appliesTo:'Type III ambulance',tasks:PM_TASKS});
+  put('pmPrograms','pm-general',{name:'Other emergency vehicles — engine hours (example intervals)',appliesTo:'Supervisor SUV, fire engine, police patrol vehicle',tasks:PM_TASKS.filter(t=>t.id!=='t-o2').map(t=>({...t,id:gid(t.id)}))});
 
-  const mech=[['m-1','Demerara Auto Works (example)','Ruimveldt, Georgetown','592-600-0101','Region 4'],['m-2','Linden Motor Clinic (example)','Wismar, Linden','592-600-0102','Region 10'],
-    ['m-3','Berbice Fleet Service (example)','New Amsterdam','592-600-0103','Region 6'],['m-4','Rupununi Garage (example)','Lethem','592-600-0104','Region 9'],['m-5','Diamond Diesel & Electrical (example)','East Bank Demerara','592-600-0105','Region 4']];
+  const mech=[['m-1','Hudson Fleet Repair (example)','West Side, Manhattan','212-555-0101','Manhattan'],['m-2','Queens Truck & Diesel (example)','Long Island City, Queens','718-555-0102','Queens'],
+    ['m-3','Bronx Auto Electric (example)','Hunts Point, Bronx','718-555-0103','Bronx'],['m-4','Richmond Garage (example)','Staten Island','718-555-0104','Staten Island'],['m-5','Kings County Body & Paint (example)','Red Hook, Brooklyn','718-555-0105','Brooklyn']];
   mech.forEach(([id,name,shop,phone,region])=>put('mechanics',id,{name,shop,phone,region}));
 
-  const P=[['p-oilf','P-1001','Engine oil filter','Toyota HiAce, Ford Transit',24,10,4500],['p-oil','P-1002','Engine oil 5W-30 (per litre)','All engines',80,40,4000],
-    ['p-fuelf','P-1003','Fuel filter','Toyota HiAce, Ford Transit',12,6,12500],['p-airf','P-1004','Air filter','Toyota HiAce, Ford Transit',10,6,9800],
-    ['p-pad','P-1005','Front brake pad set','Toyota HiAce, Ford Transit',3,6,38000],['p-rotor','P-1006','Front brake rotor (pair)','Toyota HiAce, Ford Transit',4,2,56000],
-    ['p-tire','P-1007','Tire 235/65R16 LT','All units',8,4,48000],['p-batt','P-1008','Battery 12V 100Ah','All units',3,2,62000],
-    ['p-alt','P-1009','Alternator (remanufactured)','Toyota HiAce',1,1,165000],['p-siren','P-1010','Siren controller and speaker kit','All units',2,1,165000],
-    ['p-led','P-1011','Rear warning light module (LED)','All units',4,2,42000],['p-atf','P-1012','Transmission fluid (per litre)','All units',4,10,4000],
-    ['p-cool','P-1013','Coolant 50/50 (per litre)','All units',30,15,4200],['p-arm','P-1014','Front suspension control arm','Toyota HiAce',0,2,78000],
-    ['p-accomp','P-1015','A/C compressor','Ford Transit',1,1,180000]];
+  const P=[['p-oilf','P-1001','Engine oil filter','Ford E-450, Chevrolet Express',24,10,18],['p-oil','P-1002','Engine oil 5W-30 (per quart)','All engines',80,40,9],
+    ['p-fuelf','P-1003','Fuel filter','Ford E-450, Chevrolet Express',12,6,45],['p-airf','P-1004','Air filter','Ford E-450, Chevrolet Express',10,6,38],
+    ['p-pad','P-1005','Front brake pad set','Ford E-450, Chevrolet Express',3,6,120],['p-rotor','P-1006','Front brake rotor (pair)','Ford E-450, Chevrolet Express',4,2,260],
+    ['p-tire','P-1007','Tire LT225/75R16','All ambulances',8,4,225],['p-batt','P-1008','Battery 12V group 65','All units',3,2,220],
+    ['p-alt','P-1009','High-output alternator (remanufactured)','Ford E-450',1,1,900],['p-siren','P-1010','Siren controller and speaker kit','All units',2,1,1150],
+    ['p-led','P-1011','Rear warning light module (LED)','All units',4,2,190],['p-atf','P-1012','Transmission fluid (per quart)','All units',4,10,12],
+    ['p-cool','P-1013','Coolant 50/50 (per gallon)','All units',30,15,22],['p-arm','P-1014','Front suspension control arm','Ford E-450',0,2,310],
+    ['p-accomp','P-1015','A/C compressor','Chevrolet Express',1,1,750]];
   P.forEach(([id,number,description,fits,onHand,reorderPoint,unitCost])=>put('parts',id,{number,description,fits,onHand,reorderPoint,unitCost}));
 
   /* vehicles */
@@ -50,6 +58,9 @@ export function buildSample():any{
   const stat={5:['limited','Rear siren works only intermittently. Use with caution.',null],7:['reserve','Held as backup unit.',null],10:['reserve','Held as backup unit.',null],
     12:['oos_repair','Transmission slipping in drive (critical problem reported)',5],13:['oos_parts','Waiting for front suspension control arm',9],14:['oos_pm','Scheduled engine service in progress',1]};
   const rateOv={1:3.0,18:4.0};
+  /* the units that are not ambulances (everything else is a Type III ambulance) */
+  const OTHER={7:{prefix:'S',make:'Chevrolet',model:'Tahoe PPV',type:'Supervisor SUV'},10:{prefix:'S',make:'Ford',model:'Expedition SSV',type:'Supervisor SUV'},
+    19:{prefix:'E',make:'Pierce',model:'Enforcer pumper',type:'Fire engine'},20:{prefix:'P',make:'Ford',model:'Police Interceptor Utility',type:'Police patrol vehicle'}};
   const V:any={};
   for(let n=1;n<=20;n++){
     const i=n-1,year=2022+(i*7)%4,toy=i%2===0;
@@ -63,9 +74,11 @@ export function buildSample():any{
     const [status,reason,ret]=stat[n]||['in_service','',null];
     V[n]={n,id:'v-'+String(n).padStart(2,'0'),year,rate,eng,km,kmPerH,hAt,lastD,status,reason,ret};
     const m=1+i%9;
-    put('vehicles',V[n].id,{unit:'GEMA-'+String(n).padStart(2,'0'),plate:`P${'ABCDEFGHJKLMNPRSTUVW'[i]}${'KMNPR'[i%5]} ${1200+i*173}`,vin:`SMPL${year}${String(900000+i*37).padStart(9,'0')}`.slice(0,17).padEnd(17,'0'),
-      make:toy?'Toyota':'Ford',model:toy?'HiAce Ambulance':'Transit Ambulance',year,type:'Type II ambulance',baseId:baseOf(n),inServiceDate:`${year}-${p2(m)}-15`,
-      status,statusReason:reason,statusSince:null,expectedReturn:ret!=null?dAgo(-ret):null,engineHours:eng,odometerKm:km,pmProgramId:'pm-type2',pm:{},
+    const kind=OTHER[n]||{prefix:'A',make:toy?'Ford':'Chevrolet',model:toy?'E-450 Type III ambulance':'Express 4500 Type III ambulance',type:'Type III ambulance'};
+    V[n].ambulance=!OTHER[n];
+    put('vehicles',V[n].id,{unit:kind.prefix+'-'+String(n).padStart(2,'0'),plate:`${'ABCDEFGHJKLMNPRSTUVW'[i]}${'KMNPR'[i%5]}${'XYZ'[i%3]}-${1200+i*173}`,vin:`SMPL${year}${String(900000+i*37).padStart(9,'0')}`.slice(0,17).padEnd(17,'0'),
+      make:kind.make,model:kind.model,year,type:kind.type,baseId:baseOf(n),inServiceDate:`${year}-${p2(m)}-15`,
+      status,statusReason:reason,statusSince:null,expectedReturn:ret!=null?dAgo(-ret):null,engineHours:eng,odometerKm:km,pmProgramId:OTHER[n]?'pm-general':'pm-type2',pm:{},
       warrantyEnd:`${year+3}-${p2(m)}-15`,notes:''});
   }
   /* PM last records: ok by default, with scenario overrides */
@@ -77,6 +90,7 @@ export function buildSample():any{
     const v=V[n],pm={};
     for(const t of PM_TASKS){
       if(n===17&&t.id==='t-o2')continue;                      // never done
+      if(!v.ambulance&&t.id==='t-o2')continue;                // not on the program for other vehicles
       const o=(ov[n]||{})[t.id]||{};
       const f=(fixed[n]||{})[t.id];
       let lastHours=null,lastDate=null,lastKm=null;
@@ -93,7 +107,7 @@ export function buildSample():any{
         lastDate=f?dAgo(f):addDays(today,dRem-t.intervalDays);
         lastKm=Math.max(0,Math.round(v.km-(t.intervalDays-dRem)*v.rate*v.kmPerH));
       }
-      pm[t.id]={lastHours,lastKm,lastDate};
+      pm[v.ambulance?t.id:gid(t.id)]={lastHours,lastKm,lastDate};
     }
     vObjs[n-1].pm=pm;
   }
@@ -108,7 +122,7 @@ export function buildSample():any{
 
   /* issues */
   const I=(n,id,vn,title,description,severity,status,d,woId)=>put('issues',id,{vehicleId:V[vn].id,title,description,severity,status,reportedAt:ago(d),by:null,woId:woId||null,hours:V[vn].hAt(d)});
-  I(1,'i-01',12,'Transmission slipping','Loses power in drive on the Linden-Mackenzie road. Engine revs but the unit does not pull.','critical','in_work_order',3,'wo-09');
+  I(1,'i-01',12,'Transmission slipping','Loses power in drive on the Long Island Expressway. Engine revs but the unit does not pull.','critical','in_work_order',3,'wo-09');
   I(2,'i-02',13,'Front suspension arm cracked','Crack found on the left front control arm during a pre-trip check. Unit pulls left.','critical','in_work_order',14,'wo-10');
   I(3,'i-03',5,'Rear siren intermittent','Siren cuts out when the unit goes over bumps. Lights are fine.','major','in_work_order',6,'wo-15');
   I(4,'i-04',2,'Cab A/C weak','Air is only slightly cool even on max.','minor','open',4);
@@ -121,27 +135,27 @@ export function buildSample():any{
 
   /* work orders */
   const L=(kind,description,repairCode,qty,unitCost,partId,warranty)=>({id:'',kind,description,repairCode,qty,unitCost,partId:partId||null,warranty:!!warranty});
-  const lab=(d,code,h)=>L('labor',d,code,h,6000);
+  const lab=(d,code,h)=>L('labor',d,code,h,125);
   const prt=(pid,qty,code)=>{const p=P.find(x=>x[0]===pid);return L('part',p[2],code,qty,p[6],pid);};
   const WOS=[
     {n:1,vn:3,type:'corrective',pr:'high',st:'closed',op:101,sch:100,sta:100,com:94,clo:93,mech:'m-1',iss:[],pm:[],lines:[lab('Replace front brake pads and rotors','Brakes',4),prt('p-pad',1,'Brakes'),prt('p-rotor',1,'Brakes')],notes:'Brake fault reported by crew.'},
-    {n:2,vn:8,type:'accident',pr:'high',st:'closed',op:76,sch:75,sta:74,com:62,clo:61,mech:'m-5',iss:[],pm:[],holds:[{reason:'approval',from:74,to:72}],appr:true,lines:[lab('Rear panel repair and re-fit','Body',24),L('outside','Panel beating and paint (outside shop)','Body',1,185000),prt('p-led',1,'Lights & siren')],notes:'Rear-end collision, no injuries.'},
+    {n:2,vn:8,type:'accident',pr:'high',st:'closed',op:76,sch:75,sta:74,com:62,clo:61,mech:'m-5',iss:[],pm:[],holds:[{reason:'approval',from:74,to:72}],appr:true,lines:[lab('Rear panel repair and re-fit','Body',24),L('outside','Body work and paint (outside shop)','Body',1,2800),prt('p-led',1,'Lights & siren')],notes:'Rear-end collision, no injuries.'},
     {n:3,vn:1,type:'preventive',pr:'normal',st:'closed',op:53,sch:52,sta:52,com:50,clo:50,mech:'m-1',iss:[],pm:['t-oil','t-brake','t-tire'],od:0,lines:[lab('Engine oil, brake and tire service','Engine',3),prt('p-oilf',1,'Engine'),prt('p-oil',8,'Engine')],notes:''},
     {n:4,vn:16,type:'corrective',pr:'high',st:'closed',op:34,sch:33,sta:33,com:30,clo:29,mech:'m-3',iss:['i-07'],pm:[],appr:true,lines:[lab('Replace alternator and test charging','Electrical',5),prt('p-alt',1,'Electrical')],notes:''},
     {n:5,vn:18,type:'preventive',pr:'normal',st:'completed',op:21,sch:20,sta:20,com:19,mech:'m-3',iss:[],pm:['t-battery','t-lights'],od:1,lines:[lab('Battery test and lights/siren check','Electrical',2)],notes:''},
     {n:6,vn:9,type:'preventive',pr:'normal',st:'closed',op:91,sch:90,sta:90,com:89,clo:88,mech:'m-5',iss:[],pm:['t-oil','t-brake'],od:1,lines:[lab('Oil and brake service','Engine',3),prt('p-oilf',1,'Engine'),prt('p-oil',8,'Engine')],notes:''},
-    {n:7,vn:19,type:'corrective',pr:'urgent',st:'closed',op:71,sch:71,sta:70,com:66,clo:65,mech:'m-4',iss:[],pm:[],holds:[{reason:'parts',from:68,to:66}],lines:[lab('Replace control arm and align','Suspension',8),prt('p-arm',1,'Suspension')],notes:'Part flown in from Georgetown.'},
+    {n:7,vn:19,type:'corrective',pr:'urgent',st:'closed',op:71,sch:71,sta:70,com:66,clo:65,mech:'m-4',iss:[],pm:[],holds:[{reason:'parts',from:68,to:66}],lines:[lab('Replace control arm and align','Suspension',8),prt('p-arm',1,'Suspension')],notes:'Part shipped overnight from the dealer.'},
     {n:8,vn:4,type:'inspection',pr:'low',st:'cancelled',op:28,mech:null,iss:[],pm:[],lines:[],notes:'Duplicate of the annual inspection already booked.'},
-    {n:9,vn:12,type:'corrective',pr:'urgent',st:'in_progress',op:3,sch:3,sta:2.5,mech:'m-2',iss:['i-01'],pm:[],appr:true,lines:[lab('Remove and repair transmission','Transmission',12),prt('p-atf',12,'Transmission'),L('outside','Valve body rebuild kit (outside shop)','Transmission',1,160000)],notes:'Diagnosed as valve body fault.'},
+    {n:9,vn:12,type:'corrective',pr:'urgent',st:'in_progress',op:3,sch:3,sta:2.5,mech:'m-2',iss:['i-01'],pm:[],appr:true,lines:[lab('Remove and repair transmission','Transmission',12),prt('p-atf',12,'Transmission'),L('outside','Valve body rebuild (outside shop)','Transmission',1,2400)],notes:'Diagnosed as valve body fault.'},
     {n:10,vn:13,type:'corrective',pr:'urgent',st:'on_hold',hold:'parts',op:14,sch:14,sta:13,mech:'m-2',iss:['i-02'],pm:[],holds:[{reason:'parts',from:11,to:null}],lines:[lab('Replace front control arm','Suspension',6),prt('p-arm',1,'Suspension')],notes:'Part on order. Out of stock.'},
     {n:11,vn:16,type:'corrective',pr:'normal',st:'open',op:6,mech:null,iss:[],pm:[],lines:[lab('Diagnose charging fault (estimate)','Electrical',3)],notes:'Charging warning light came back after the alternator job.'},
     {n:12,vn:14,type:'preventive',pr:'high',st:'in_progress',op:2,sch:1,sta:1,mech:'m-2',iss:[],pm:['t-oil','t-air'],od:1,lines:[lab('Engine oil and air filter service','Engine',3),prt('p-oilf',1,'Engine'),prt('p-oil',8,'Engine'),prt('p-airf',1,'Engine')],notes:''},
-    {n:13,vn:9,type:'corrective',pr:'high',st:'approved',op:5,mech:'m-1',iss:['i-05'],pm:[],appr:true,lines:[lab('Inspect and repair brake system','Brakes',6),prt('p-pad',1,'Brakes'),prt('p-rotor',1,'Brakes'),L('outside','Caliper rebuild (outside shop)','Brakes',1,80000)],notes:''},
+    {n:13,vn:9,type:'corrective',pr:'high',st:'approved',op:5,mech:'m-1',iss:['i-05'],pm:[],appr:true,lines:[lab('Inspect and repair brake system','Brakes',6),prt('p-pad',1,'Brakes'),prt('p-rotor',1,'Brakes'),L('outside','Caliper rebuild (outside shop)','Brakes',1,950)],notes:''},
     {n:14,vn:3,type:'preventive',pr:'normal',st:'scheduled',op:3,schFor:1,mech:'m-1',iss:[],pm:['t-oil'],od:1,lines:[lab('Engine oil service','Engine',2),prt('p-oilf',1,'Engine'),prt('p-oil',8,'Engine')],notes:''},
     {n:15,vn:5,type:'corrective',pr:'high',st:'open',op:5,mech:null,iss:['i-03'],pm:[],appr:false,lines:[lab('Replace siren controller and speaker','Lights & siren',3),prt('p-siren',1,'Lights & siren')],notes:'Needs approval: over the threshold.'}
   ];
   const woId=n=>'wo-'+String(n).padStart(2,'0');
-  const thr=150000;
+  const thr=1500;
   WOS.forEach(w=>{
     const v=V[w.vn];
     const lines=w.lines.map((l,k)=>({...l,id:`l${k+1}`}));

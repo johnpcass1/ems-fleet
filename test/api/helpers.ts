@@ -67,23 +67,29 @@ export async function syncAll(cookie: string, since = 0) {
 }
 export const byId = (list: any[], id: string) => list.find((x) => x.id === id);
 
-/** The super user's address in the API tests: SUPERUSER_EMAILS is set in vitest.config.ts (in production it is a Cloudflare secret). */
-export const SUPER_EMAIL = 'superuser@example.org';
-/** Log in as the super user (creating the account on first use in a test). */
-export async function superCookie(): Promise<string> {
-  const have = await E.DB.prepare("SELECT 1 FROM users WHERE email = ? AND agency_id = 'GEMA'").bind(SUPER_EMAIL).first();
-  if (!have) await makeUser('system_admin', { email: SUPER_EMAIL, name: 'Super User' });
-  return loginAs({ email: SUPER_EMAIL, password: PASSWORD });
+/** A site administrator (a system administrator of the home agency, GEMA) used by the API tests. */
+export const SITE_ADMIN_EMAIL = 'site-admin@example.org';
+/** Log in as that site administrator (creating the account on first use in a test). */
+export async function siteAdminCookie(): Promise<string> {
+  const have = await E.DB.prepare("SELECT 1 FROM users WHERE email = ? AND agency_id = 'GEMA'").bind(SITE_ADMIN_EMAIL).first();
+  if (!have) await makeUser('system_admin', { email: SITE_ADMIN_EMAIL, name: 'Super User' });
+  return loginAs({ email: SITE_ADMIN_EMAIL, password: PASSWORD });
 }
-/** Photo and PDF uploads are OFF by default and only the super user can change that. Tests that upload turn them on through the API, as the super user would. */
+/** Photo and PDF uploads are OFF by default and only a site administrator can change that (UPLOADS_ALLOWED is "true" in vitest.config.ts). */
 export async function setUploads(_ignored: string | null, on = true) {
-  const r = await api('PUT', '/api/features', { cookie: await superCookie(), body: { uploads: on } });
+  const r = await api('PUT', '/api/features', { cookie: await siteAdminCookie(), body: { uploads: on } });
   if (r.status !== 200) throw new Error('could not set uploads ' + JSON.stringify(r.json));
 }
 
-/** Add agency `code` through the API as the super user, with its first administrator. Returns the admin's login details. */
+/** Add agency `code` through the API as a site administrator, with its first administrator. Returns the admin's login details. */
 export async function makeAgency(code: string, name = 'Agency ' + code, adminEmail = `admin@${code.toLowerCase()}.test`) {
-  const r = await api('POST', '/api/agencies', { cookie: await superCookie(), body: { code, name, admin: { name: 'Admin ' + code, email: adminEmail, password: PASSWORD } } });
+  const r = await api('POST', '/api/agencies', { cookie: await siteAdminCookie(), body: { code, name, admin: { name: 'Admin ' + code, email: adminEmail, password: PASSWORD } } });
   if (r.status !== 200) throw new Error('could not create agency ' + JSON.stringify(r.json));
   return { agency: code, email: adminEmail, password: PASSWORD, id: r.json.adminId as string };
+}
+/** A system administrator of another agency (not the home agency): every permission in their own agency, but no agencies, backups or features. */
+export async function otherAgencyAdminCookie(code = 'OTHER'): Promise<string> {
+  const have = await E.DB.prepare('SELECT 1 FROM agencies WHERE id = ?').bind(code).first();
+  const a = have ? { agency: code, email: `admin@${code.toLowerCase()}.test`, password: PASSWORD } : await makeAgency(code);
+  return loginAs(a);
 }

@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { AppEnv } from './env';
+import { uploadsAllowed } from './env';
 import { Tx, SEQ, first, agencyRow } from './db';
 import { HttpError, bad, forbidden, notFound, conflict, uid } from './http';
 import { canOnVehicle, canWorkWO, FULL_READ } from '../shared/perm';
@@ -45,8 +46,8 @@ async function authorize(c: Context<AppEnv>, entityType: string, entityId: strin
 }
 
 export async function uploadAttachment(c: Context<AppEnv>) {
-  // Authoritative switch (Setup > Photo and PDF uploads). Checked before the body is read, so nothing reaches R2 while it is off.
-  if (!(await getSettings(c.env.DB, c.var.user.agencyId)).features.uploads) return c.json({ error: 'uploads_disabled', code: 'uploads_disabled', message: UPLOADS_OFF_MSG }, 403);
+  // Authoritative switch (Setup > Photo and PDF uploads, and UPLOADS_ALLOWED in the deploy settings). Checked before the body is read, so nothing reaches R2 while it is off.
+  if (!uploadsAllowed(c.env) || !(await getSettings(c.env.DB, c.var.user.agencyId)).features.uploads) return c.json({ error: 'uploads_disabled', code: 'uploads_disabled', message: UPLOADS_OFF_MSG }, 403);
   if (!can(c.var.user, 'upload')) throw forbidden(); // the person's own permission, on top of the site-wide switch
   const len = Number(c.req.header('content-length') || 0);
   if (len > MAX_UPLOAD_BYTES + 64 * 1024) throw new HttpError(413, 'That file is over 20 MB.', 'too_large');

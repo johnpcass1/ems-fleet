@@ -1,11 +1,11 @@
 /**
- * Roles & permissions (super user and system administrators): what each ROLE can do by default.
+ * Roles & permissions (system administrators): what each ROLE can do by default.
  * A matrix with one row per permission (grouped like the Permissions drawer) and one column per role.
  * Edits (including Reset to default) are held in `draft` until the one Save changes button at the top right, which saves every
  * changed role together. People can still be adjusted one by one under Users > Permissions.
  */
 import { ROLES, ROLE_LIST } from '../shared/constants';
-import { PERM_GROUPS, SUPER_ONLY_KEYS, can as canActor, editableRoles, hasPerm, roleHas } from '../shared/perm';
+import { PERM_GROUPS, can as canActor, editableRoles, hasPerm, roleHas } from '../shared/perm';
 import { agencySettings, S, scheduleRender } from './state';
 import { esc, toast, run } from './util';
 import { VIEWS } from './registry';
@@ -28,7 +28,7 @@ const dirtyRoles = () => ROLE_LIST.filter((r) => isDirty(r));
 export const rolesUnsaved = () => dirtyRoles().length > 0;
 /** Does this role differ from the built-in defaults anywhere (as saved, or as drafted)? */
 const differsFromDefault = (role: string) => PERM_GROUPS.some((g) => g.items.some(([k]) => val(role, k) !== hasPerm(role, k)));
-const mine = () => (S.me ? editableRoles({ role: S.me.role, isSuper: !!S.me.isSuperuser }) : []);
+const mine = () => (S.me ? editableRoles({ role: S.me.role, isSiteAdmin: !!S.me.isSiteAdmin }) : []);
 const noun = (role: string, n: number) => (role === 'crew' ? (n === 1 ? 'crew member' : 'crew members') : `${ROLES[role as keyof typeof ROLES].toLowerCase()}${n === 1 ? '' : 's'}`);
 const peopleIn = (role: string) => (usersCache ? usersCache.filter((u) => u.role === role && u.active).length : null);
 const impact = (role: string) => { const n = peopleIn(role); return n === null ? `what people with the ${ROLES[role as keyof typeof ROLES]} role can do` : `what ${n} ${noun(role, n)} can do`; };
@@ -36,7 +36,6 @@ const impact = (role: string) => { const n = peopleIn(role); return n === null ?
 /** Why a cell can't be switched on by this person (or '' when it can). Switching something off is always allowed. */
 function blockedOn(key: string): string {
   const me = S.me as any;
-  if (SUPER_ONLY_KEYS.includes(key) && !me.isSuperuser) return 'Only the super user can grant this.';
   if (!canActor(me, key)) return 'You can only grant permissions you have yourself.';
   return '';
 }
@@ -66,9 +65,9 @@ VIEWS.roles = function () {
     ${actBtn('Save changes', { id: 'rolesSave', act: 'roles-save', primary: true, icon: 'check', cls: 'keeplbl', disabled: !dirty.length })}`;
   return `${pageHead('Roles & permissions', { acts })}
   <div class="warnbox info" id="rolesNote">These are the defaults for each role. You can still adjust one person under Users → Permissions.</div>
-  <div class="panel"><div class="ph"><h2>What each role can do</h2><span class="badge">${S.me!.isSuperuser ? 'All roles' : 'Fleet manager and below'}</span></div>
-  <div class="pn small muted">Tick what each role may do, then press <b>Save changes</b> at the top right; nothing changes for anyone until you do. <span class="badge warn">Changed</span> marks a setting that differs from the built-in default. A highlighted box is not saved yet. Greyed columns are roles you cannot change. Backups are not listed: only the super user can use them.
-    ${S.me!.isSuperuser ? '' : 'Manage people and Change setup can only be granted by the super user.'}</div>
+  <div class="panel"><div class="ph"><h2>What each role can do</h2><span class="badge">Fleet manager and below</span></div>
+  <div class="pn small muted">Tick what each role may do, then press <b>Save changes</b> at the top right; nothing changes for anyone until you do. <span class="badge warn">Changed</span> marks a setting that differs from the built-in default. A highlighted box is not saved yet. Greyed columns are roles you cannot change. Backups are not listed: only system administrators of the home agency can use them.
+    System administrators always have every permission, so they have no column here.</div>
   <div class="rpick"><label class="f"><span class="l">Role</span><select id="rp-pick" data-rolepick="1">${ROLE_LIST.map((r) => `<option value="${r}" ${r === pick ? 'selected' : ''}>${esc(ROLES[r])}${edit.includes(r as any) ? '' : ' (view only)'}</option>`).join('')}</select></label></div>
   <div class="tscroll" id="roleScroll" tabindex="0" role="region" aria-label="Role permissions table"><table class="t rolemx" id="roleMatrix" data-pick="${esc(pick)}"><thead><tr><th scope="col" class="pl">Permission</th>${ROLE_LIST.map(th).join('')}</tr></thead><tbody>${rows}${foot}</tbody></table></div></div>`;
 };
