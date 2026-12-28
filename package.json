@@ -24,7 +24,7 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
-    "hono": "^4.13.23",
+    "hono": "^4.13.26",
     "lucide": "^1.94.0",
     "sql.js": "^1.17.0",
     "zod": "^4.6.7"
